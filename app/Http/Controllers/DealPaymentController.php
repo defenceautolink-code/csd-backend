@@ -284,6 +284,14 @@ class DealPaymentController extends Controller
 
             $deal = Deal::findOrFail($validated['deal_id']);
 
+            // Block recording payment while discount approval is pending
+            if (strtolower((string) ($deal->discount_approval_status ?? 'none')) === 'pending' || strtolower((string) $deal->deal_status) === 'discount_pending') {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Payment cannot be recorded while discount approval is pending. Wait until Admin or Sales Manager approves or rejects the discount.',
+                ], 422);
+            }
+
             // Frontend provides the generated invoice_no
             $invoiceNo = trim($validated['invoice_no']);
 

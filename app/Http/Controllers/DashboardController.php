@@ -129,7 +129,12 @@ class DashboardController extends Controller
                   ->orWhere('status_name', 'like', '%Won%');
             })->count();
             if ($totalDealBooking === 0) {
-                $totalDealBooking = Deal::whereNotIn('deal_status', ['cancelled'])->count();
+                $totalDealBooking = Deal::where('deal_status', '!=', 'cancelled')
+                    ->where(function ($q) {
+                        $q->whereNull('discount_approval_status')
+                          ->orWhere('discount_approval_status', '!=', 'pending');
+                    })
+                    ->count();
             }
 
             // 4) Total Lost
@@ -139,14 +144,29 @@ class DashboardController extends Controller
 
             // Additional supporting metrics
             $activeQuotes = Quotation::whereNotIn('status', ['cancelled', 'rejected'])->count();
-            $confirmedDeals = Deal::whereNotIn('deal_status', ['cancelled', 'draft'])->count();
-            $pendingPayRaw = (float) Deal::whereNotIn('deal_status', ['cancelled'])->sum('balance_due');
+            $confirmedDeals = Deal::whereNotIn('deal_status', ['cancelled', 'draft'])
+                ->where(function ($q) {
+                    $q->whereNull('discount_approval_status')
+                      ->orWhere('discount_approval_status', '!=', 'pending');
+                })
+                ->count();
+            $pendingPayRaw = (float) Deal::where('deal_status', '!=', 'cancelled')
+                ->where(function ($q) {
+                    $q->whereNull('discount_approval_status')
+                      ->orWhere('discount_approval_status', '!=', 'pending');
+                })
+                ->sum('balance_due');
             $pendingPayFormatted = $this->formatCurrencyLakhs($pendingPayRaw);
             $inProcessDeals = Deal::whereIn('deal_status', [
                 'booking_confirmed', 'booked', 'in_process', 'allotted', 'pdi_pending', 'pdi_cleared', 'in_transit', 'ready_for_delivery'
             ])->count();
             $deliveriesCount = Deal::where('deal_status', 'delivered')->count();
-            $grossValueRaw = (float) Deal::whereNotIn('deal_status', ['cancelled'])->sum('net_amount');
+            $grossValueRaw = (float) Deal::where('deal_status', '!=', 'cancelled')
+                ->where(function ($q) {
+                    $q->whereNull('discount_approval_status')
+                      ->orWhere('discount_approval_status', '!=', 'pending');
+                })
+                ->sum('net_amount');
             $grossValueFormatted = $this->formatCurrencyLakhs($grossValueRaw);
 
             // Backward compatibility pipeline counts
@@ -162,7 +182,11 @@ class DashboardController extends Controller
             $pipelineDelivered = $deliveriesCount;
 
             // 3. Upcoming Deliveries (from active deals)
-            $dealsQuery = Deal::whereNotIn('deal_status', ['cancelled'])
+            $dealsQuery = Deal::where('deal_status', '!=', 'cancelled')
+                ->where(function ($q) {
+                    $q->whereNull('discount_approval_status')
+                      ->orWhere('discount_approval_status', '!=', 'pending');
+                })
                 ->orderByRaw('CASE WHEN deal_status = "delivered" THEN 2 ELSE 1 END')
                 ->latest('booking_date')
                 ->limit(4)

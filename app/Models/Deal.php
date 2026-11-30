@@ -31,6 +31,10 @@ class Deal extends Model
         'registration_number',
         'total_amount',
         'discount_amount',
+        'cash_discount',
+        'accessories_discount',
+        'other_discount',
+        'discount_approval_status',
         'net_amount',
         'total_paid',
         'balance_due',
@@ -54,6 +58,9 @@ class Deal extends Model
         'actual_delivery_date' => 'date:Y-m-d',
         'total_amount' => 'float',
         'discount_amount' => 'float',
+        'cash_discount' => 'float',
+        'accessories_discount' => 'float',
+        'other_discount' => 'float',
         'net_amount' => 'float',
         'total_paid' => 'float',
         'balance_due' => 'float',
@@ -148,6 +155,19 @@ class Deal extends Model
     public function insurances()
     {
         return $this->hasMany(Insurance::class, 'deal_id')->latest('id');
+    }
+
+    /**
+     * Relationship: Discount approval requests linked to this Deal
+     */
+    public function discountApprovals()
+    {
+        return $this->hasMany(DiscountApproval::class, 'deal_id')->latest('id');
+    }
+
+    public function latestDiscountApproval()
+    {
+        return $this->hasOne(DiscountApproval::class, 'deal_id')->latestOfMany();
     }
 
     /**

@@ -112,22 +112,6 @@ class SalesExecutiveFollowUpController extends Controller
 
             $userId = $user ? $user->id : ($lead->assigned_to ?? User::first()?->id);
 
-            // Check if a special discount is being requested
-            $isDiscountRequested = filter_var($request->input('is_discount_requested'), FILTER_VALIDATE_BOOLEAN);
-            $discountAmount = $request->filled('discount_amount') ? (float) $request->input('discount_amount') : 0.0;
-            $proposedPrice = $request->filled('proposed_price') ? (float) $request->input('proposed_price') : null;
-            $reason = $request->input('reason') ?: $request->input('notes');
-
-            if ($isDiscountRequested && $discountAmount <= 0) {
-                return response()->json([
-                    'status' => false,
-                    'message' => 'The discount_amount field is required and must be greater than 0 when requesting a discount.',
-                    'errors' => [
-                        'discount_amount' => ['The discount amount must be greater than 0 when is_discount_requested is true.'],
-                    ],
-                ], 422);
-            }
-
             // Auto-assign user_id from authenticated token or lead executive
             $followUp = LeadFollowUp::create([
                 'lead_id' => $lead->id,
@@ -139,49 +123,29 @@ class SalesExecutiveFollowUpController extends Controller
                 'next_follow_up_date' => $request->filled('next_follow_up_date') ? date('Y-m-d', strtotime($request->next_follow_up_date)) : null,
                 'next_follow_up_time' => $request->next_follow_up_time,
                 'status' => $request->status ?: 'Interested / Call Back',
-                'is_discount_requested' => $isDiscountRequested,
-                'discount_amount' => $isDiscountRequested ? $discountAmount : null,
-                'proposed_price' => $isDiscountRequested ? $proposedPrice : null,
+                'is_discount_requested' => false,
+                'discount_amount' => null,
+                'proposed_price' => null,
             ]);
 
-            if ($isDiscountRequested) {
-                // Create pending discount approval record
-                DiscountApproval::create([
-                    'lead_id' => $lead->id,
-                    'follow_up_id' => $followUp->id,
-                    'requested_by' => $userId,
-                    'discount_amount' => $discountAmount,
-                    'proposed_price' => $proposedPrice,
-                    'reason' => $reason,
-                    'status' => 'pending',
-                ]);
+            // If lead status updated as part of regular follow-up interaction
+            if ($request->filled('lead_status_id') || $request->filled('lead_status_name')) {
+                $statusName = $request->lead_status_name;
+                $statusId = $request->lead_status_id;
 
-                // Keep main lead status as Follow-up while marking discount_approval_status as pending
-                $lead->update([
-                    'status_name' => 'Follow-up',
-                    'discount_approval_status' => 'pending',
-                    'requested_discount' => $discountAmount,
-                ]);
-            } else {
-                // If lead status updated as part of regular follow-up interaction
-                if ($request->filled('lead_status_id') || $request->filled('lead_status_name')) {
-                    $statusName = $request->lead_status_name;
-                    $statusId = $request->lead_status_id;
+                if ($statusId && !$statusName) {
+                    $st = LeadStatus::find($statusId);
+                    $statusName = $st ? $st->name : null;
+                } elseif ($statusName && !$statusId) {
+                    $st = LeadStatus::where('name', $statusName)->first();
+                    $statusId = $st ? $st->id : null;
+                }
 
-                    if ($statusId && !$statusName) {
-                        $st = LeadStatus::find($statusId);
-                        $statusName = $st ? $st->name : null;
-                    } elseif ($statusName && !$statusId) {
-                        $st = LeadStatus::where('name', $statusName)->first();
-                        $statusId = $st ? $st->id : null;
-                    }
-
-                    if ($statusName || $statusId) {
-                        $lead->update([
-                            'status_id' => $statusId ?: $lead->status_id,
-                            'status_name' => $statusName ?: $lead->status_name,
-                        ]);
-                    }
+                if ($statusName || $statusId) {
+                    $lead->update([
+                        'status_id' => $statusId ?: $lead->status_id,
+                        'status_name' => $statusName ?: $lead->status_name,
+                    ]);
                 }
             }
 

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ActivityLog;
 use App\Models\Deal;
 use App\Models\DealPayment;
+use App\Models\DiscountApproval;
 use App\Models\InstallmentInvoice;
 use App\Models\Insurance;
 use App\Models\Lead;
@@ -30,6 +31,7 @@ class DealController extends Controller
                 'quotation:id,quotation_number,grand_total,status',
                 'brand:id,name',
                 'salesExecutive:id,name,email,role',
+                'latestDiscountApproval',
                 'payments' => function ($q) {
                     $q->select('id', 'deal_id', 'receipt_number', 'payment_type', 'amount', 'payment_date', 'payment_mode', 'invoice_no', 'transaction_reference', 'bank_name', 'cheque_date', 'cheque_status', 'received_by', 'status', 'notes', 'recorded_by', 'recorded_by_name', 'verified_by', 'verified_by_name', 'verified_at')
                       ->orderBy('payment_date', 'desc')
@@ -69,9 +71,14 @@ class DealController extends Controller
                 });
             }
 
-            // Filter by Deal Status
+            // Filter by Deal Status (Delivery Stage)
             if ($request->filled('deal_status')) {
                 $query->where('deal_status', $request->deal_status);
+            }
+
+            // Filter by Discount Approval Status
+            if ($request->filled('discount_approval_status')) {
+                $query->where('discount_approval_status', $request->discount_approval_status);
             }
 
             // Filter by Payment Status (unpaid, partially_paid, paid, refunded)
@@ -264,6 +271,9 @@ class DealController extends Controller
                 'quotation_id' => 'nullable|exists:quotations,id',
                 'total_amount' => 'required|numeric|min:0',
                 'discount_amount' => 'nullable|numeric|min:0',
+                'cash_discount' => 'nullable|numeric|min:0',
+                'accessories_discount' => 'nullable|numeric|min:0',
+                'other_discount' => 'nullable|numeric|min:0',
                 'color' => 'nullable|string|max:100',
                 'vin_chassis_number' => 'nullable|string|max:100',
                 'engine_number' => 'nullable|string|max:100',
@@ -341,10 +351,19 @@ class DealController extends Controller
                 $lead = Lead::findOrFail($validated['lead_id']);
 
                 $totalAmount = (float) $validated['total_amount'];
-                $discountAmount = (float) ($validated['discount_amount'] ?? 0);
-                if ($discountAmount <= 0 && (float) ($lead->approved_discount ?? 0) > 0) {
-                    $discountAmount = (float) $lead->approved_discount;
+                $cashDiscount = (float) ($validated['cash_discount'] ?? 0);
+                $accessoriesDiscount = (float) ($validated['accessories_discount'] ?? 0);
+                $otherDiscount = (float) ($validated['other_discount'] ?? 0);
+                $sumThreeDiscounts = round($cashDiscount + $accessoriesDiscount + $otherDiscount, 2);
+                if ($sumThreeDiscounts > 0) {
+                    $discountAmount = $sumThreeDiscounts;
+                } else {
+                    $discountAmount = (float) ($validated['discount_amount'] ?? 0);
+                    if ($discountAmount > 0) {
+                        $otherDiscount = $discountAmount;
+                    }
                 }
+                $requiresDiscountApproval = $discountAmount > 0;
                 $netAmount = max(0.0, $totalAmount - $discountAmount);
 
                 // Resolve Brand ID safely (validate against brands table to prevent 1452 foreign key error)
@@ -418,6 +437,10 @@ class DealController extends Controller
                     'registration_number' => $validated['registration_number'] ?? $request->input('registration_number') ?? null,
                     'total_amount' => $totalAmount,
                     'discount_amount' => $discountAmount,
+                    'cash_discount' => $cashDiscount,
+                    'accessories_discount' => $accessoriesDiscount,
+                    'other_discount' => $otherDiscount,
+                    'discount_approval_status' => $requiresDiscountApproval ? 'pending' : 'none',
                     'net_amount' => $netAmount,
                     'total_paid' => 0.0,
                     'balance_due' => $netAmount,
@@ -562,32 +585,75 @@ class DealController extends Controller
                     ]);
                 }
 
-                // Update Lead status to "Deal Won"
-                $dealWonStatus = \App\Models\LeadStatus::where('name', 'Deal Won')->first();
-                $lead->status_name = 'Deal Won';
-                if ($dealWonStatus) {
-                    $lead->status_id = $dealWonStatus->id;
-                }
-                $lead->save();
-
-                // Log Follow-up history entry with "Deal Won / Booking" outcome
-                LeadFollowUp::create([
-                    'lead_id' => $lead->id,
-                    'user_id' => $user?->id ?? $lead->assigned_to ?? \App\Models\User::first()?->id ?? 1,
-                    'user_name' => $user?->name ?? 'System',
-                    'follow_up_date' => now()->format('Y-m-d'),
-                    'follow_up_time' => now()->format('H:i:s'),
-                    'type' => 'Deal Converted',
-                    'notes' => "Lead converted into Deal #{$deal->deal_number}. Total Deal Value: " . number_format($netAmount, 2),
-                    'next_follow_up_date' => null,
-                    'status' => 'Deal Won / Booking',
-                ]);
-
-                // If Quotation exists, mark it as accepted
-                if (!empty($quotationId)) {
-                    Quotation::where('id', $quotationId)->update([
-                        'status' => 'accepted',
+                if ($requiresDiscountApproval) {
+                    // Send discount request to Admin & Sales Manager Dashboard; Deal becomes Deal Won only after approval
+                    DiscountApproval::create([
+                        'lead_id' => $lead->id,
+                        'deal_id' => $deal->id,
+                        'follow_up_id' => null,
+                        'requested_by' => $user?->id ?? $salesExecId,
+                        'discount_amount' => $discountAmount,
+                        'cash_discount' => $cashDiscount,
+                        'accessories_discount' => $accessoriesDiscount,
+                        'other_discount' => $otherDiscount,
+                        'proposed_price' => $netAmount,
+                        'reason' => "Deal #{$deal->deal_number} Discount Request (Cash: ₹" . number_format($cashDiscount, 0) . ", Accessories: ₹" . number_format($accessoriesDiscount, 0) . ", Other: ₹" . number_format($otherDiscount, 0) . ")",
+                        'status' => 'pending',
                     ]);
+
+                    $discountPendingStatus = LeadStatus::firstOrCreate(
+                        ['name' => 'Discount Pending'],
+                        ['status' => 'Active']
+                    );
+
+                    $lead->status_name = 'Discount Pending';
+                    $lead->status_id = $discountPendingStatus->id;
+                    $lead->discount_approval_status = 'pending';
+                    $lead->requested_discount = $discountAmount;
+                    $lead->approved_discount = 0.00;
+                    $lead->save();
+
+                    LeadFollowUp::create([
+                        'lead_id' => $lead->id,
+                        'user_id' => $user?->id ?? $lead->assigned_to ?? \App\Models\User::first()?->id ?? 1,
+                        'user_name' => $user?->name ?? 'System',
+                        'follow_up_date' => now()->format('Y-m-d'),
+                        'follow_up_time' => now()->format('H:i:s'),
+                        'type' => 'Discount Pending',
+                        'notes' => "Deal #{$deal->deal_number} created with discount request (Cash: ₹" . number_format($cashDiscount, 0) . ", Accessories: ₹" . number_format($accessoriesDiscount, 0) . ", Other: ₹" . number_format($otherDiscount, 0) . "). Pending Admin / Sales Manager approval for Deal Won.",
+                        'next_follow_up_date' => null,
+                        'status' => 'Discount Pending',
+                    ]);
+                } else {
+                    // No discount requested -> immediate Deal Won
+                    $dealWonStatus = \App\Models\LeadStatus::where('name', 'Deal Won')->first();
+                    $lead->status_name = 'Deal Won';
+                    if ($dealWonStatus) {
+                        $lead->status_id = $dealWonStatus->id;
+                    }
+                    $lead->discount_approval_status = 'none';
+                    $lead->requested_discount = 0.00;
+                    $lead->approved_discount = 0.00;
+                    $lead->save();
+
+                    LeadFollowUp::create([
+                        'lead_id' => $lead->id,
+                        'user_id' => $user?->id ?? $lead->assigned_to ?? \App\Models\User::first()?->id ?? 1,
+                        'user_name' => $user?->name ?? 'System',
+                        'follow_up_date' => now()->format('Y-m-d'),
+                        'follow_up_time' => now()->format('H:i:s'),
+                        'type' => 'Deal Converted',
+                        'notes' => "Lead converted into Deal #{$deal->deal_number}. Total Deal Value: " . number_format($netAmount, 2),
+                        'next_follow_up_date' => null,
+                        'status' => 'Deal Won / Booking',
+                    ]);
+
+                    // If Quotation exists, mark it as accepted
+                    if (!empty($quotationId)) {
+                        Quotation::where('id', $quotationId)->update([
+                            'status' => 'accepted',
+                        ]);
+                    }
                 }
 
                 // Create initial payment receipt if provided
@@ -674,7 +740,10 @@ class DealController extends Controller
 
                 return response()->json([
                     'status' => true,
-                    'message' => "Lead successfully converted to Deal #{$deal->deal_number}",
+                    'message' => $requiresDiscountApproval
+                        ? "Deal #{$deal->deal_number} created and discount request sent to Admin & Sales Manager for approval."
+                        : "Lead successfully converted to Deal #{$deal->deal_number}",
+                    'requires_discount_approval' => $requiresDiscountApproval,
                     'data' => $deal,
                 ], 201);
             });
@@ -720,6 +789,9 @@ class DealController extends Controller
                 'registration_number' => 'nullable|string|max:100',
                 'total_amount' => 'required|numeric|min:0',
                 'discount_amount' => 'nullable|numeric|min:0',
+                'cash_discount' => 'nullable|numeric|min:0',
+                'accessories_discount' => 'nullable|numeric|min:0',
+                'other_discount' => 'nullable|numeric|min:0',
                 'booking_date' => 'required|date',
                 'expected_delivery_date' => 'nullable|date',
                 'deal_status' => 'nullable|string|max:50',
@@ -837,6 +909,9 @@ class DealController extends Controller
                 'registration_number' => 'nullable|string|max:100',
                 'total_amount' => 'sometimes|numeric|min:0',
                 'discount_amount' => 'nullable|numeric|min:0',
+                'cash_discount' => 'nullable|numeric|min:0',
+                'accessories_discount' => 'nullable|numeric|min:0',
+                'other_discount' => 'nullable|numeric|min:0',
                 'booking_date' => 'sometimes|date',
                 'expected_delivery_date' => 'nullable|date',
                 'actual_delivery_date' => 'nullable|date',
@@ -850,19 +925,118 @@ class DealController extends Controller
                 'cancellation_reason' => 'nullable|string',
             ]);
 
+            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+
+            $hasDiscountInputs = $request->hasAny(['cash_discount', 'accessories_discount', 'other_discount', 'discount_amount']);
+            $prevCash = (float) ($deal->cash_discount ?? 0);
+            $prevAcc = (float) ($deal->accessories_discount ?? 0);
+            $prevOther = (float) ($deal->other_discount ?? 0);
+            $prevTotalDisc = (float) ($deal->discount_amount ?? 0);
+
             $deal->fill($validated);
 
-            if (isset($validated['total_amount']) || isset($validated['discount_amount'])) {
+            // Prevent storing discount states inside delivery stage
+            if (in_array($deal->deal_status, ['discount_pending', 'discount_rejected'])) {
+                $deal->deal_status = 'booking_confirmed';
+            }
+
+            if ($hasDiscountInputs || isset($validated['total_amount'])) {
                 $totalAmount = (float) ($validated['total_amount'] ?? $deal->total_amount);
-                $discountAmount = (float) ($validated['discount_amount'] ?? $deal->discount_amount);
-                $deal->net_amount = max(0.0, $totalAmount - $discountAmount);
+
+                if ($request->hasAny(['cash_discount', 'accessories_discount', 'other_discount'])) {
+                    $cash = (float) ($validated['cash_discount'] ?? $deal->cash_discount ?? 0);
+                    $acc = (float) ($validated['accessories_discount'] ?? $deal->accessories_discount ?? 0);
+                    $other = (float) ($validated['other_discount'] ?? $deal->other_discount ?? 0);
+                    $newDiscount = round($cash + $acc + $other, 2);
+                } else {
+                    $newDiscount = (float) ($validated['discount_amount'] ?? $deal->discount_amount ?? 0);
+                    $cash = $prevCash;
+                    $acc = $prevAcc;
+                    $other = $newDiscount > 0 ? max(0.0, $newDiscount - $cash - $acc) : 0.0;
+                }
+
+                if ($newDiscount > $totalAmount) {
+                    return response()->json([
+                        'status' => false,
+                        'message' => 'Total discount amount cannot exceed total deal amount.',
+                    ], 422);
+                }
+
+                $discountChanged = abs($cash - $prevCash) > 0.001
+                    || abs($acc - $prevAcc) > 0.001
+                    || abs($other - $prevOther) > 0.001
+                    || abs($newDiscount - $prevTotalDisc) > 0.001;
+
+                if ($discountChanged && $hasDiscountInputs && strtolower((string) ($deal->discount_approval_status ?? 'none')) !== 'pending') {
+                    return response()->json([
+                        'status' => false,
+                        'message' => 'Discount can only be edited while discount approval is pending.',
+                    ], 422);
+                }
+
+                $deal->cash_discount = $cash;
+                $deal->accessories_discount = $acc;
+                $deal->other_discount = $other;
+                $deal->discount_amount = $newDiscount;
+                $deal->net_amount = max(0.0, $totalAmount - $newDiscount);
+
+                if ($discountChanged && $hasDiscountInputs) {
+                    DiscountApproval::where('deal_id', $deal->id)
+                        ->where('status', 'pending')
+                        ->update([
+                            'status' => 'rejected',
+                            'remarks' => 'Superseded by updated deal discount',
+                            'action_at' => now(),
+                            'action_by' => $user?->id,
+                        ]);
+
+                    if ($newDiscount > 0) {
+                        $deal->discount_approval_status = 'pending';
+
+                        DiscountApproval::create([
+                            'lead_id' => $deal->lead_id,
+                            'deal_id' => $deal->id,
+                            'follow_up_id' => null,
+                            'requested_by' => $user?->id ?? $deal->sales_executive_id,
+                            'discount_amount' => $newDiscount,
+                            'cash_discount' => $cash,
+                            'accessories_discount' => $acc,
+                            'other_discount' => $other,
+                            'proposed_price' => $deal->net_amount,
+                            'reason' => "Deal #{$deal->deal_number} Discount Updated (Cash: ₹" . number_format($cash, 0) . ", Accessories: ₹" . number_format($acc, 0) . ", Other: ₹" . number_format($other, 0) . ")",
+                            'status' => 'pending',
+                        ]);
+
+                        if ($deal->lead_id && ($lead = Lead::find($deal->lead_id))) {
+                            $pendingStatus = LeadStatus::firstOrCreate(['name' => 'Discount Pending'], ['status' => 'Active']);
+                            $lead->update([
+                                'status_id' => $pendingStatus->id,
+                                'status_name' => 'Discount Pending',
+                                'discount_approval_status' => 'pending',
+                                'requested_discount' => $newDiscount,
+                                'approved_discount' => 0.00,
+                            ]);
+                        }
+                    } else {
+                        $deal->discount_approval_status = 'none';
+                        if ($deal->lead_id && ($lead = Lead::find($deal->lead_id))) {
+                            $dealWonStatus = LeadStatus::firstOrCreate(['name' => 'Deal Won'], ['status' => 'Active']);
+                            $lead->update([
+                                'status_id' => $dealWonStatus->id,
+                                'status_name' => 'Deal Won',
+                                'discount_approval_status' => 'none',
+                                'requested_discount' => 0.00,
+                                'approved_discount' => 0.00,
+                            ]);
+                        }
+                    }
+                }
             }
 
             $deal->save();
             $deal->recalculateFinancials();
 
             if (isset($validated['deal_status']) && strtolower($validated['deal_status']) === 'cancelled') {
-                $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
                 ActivityLog::record([
                     'user_id' => $user?->id,
                     'module' => 'Deals',
@@ -872,7 +1046,7 @@ class DealController extends Controller
                 ]);
             }
 
-            $deal->load(['lead', 'quotation', 'brand', 'salesExecutive', 'payments']);
+            $deal->load(['lead', 'quotation', 'brand', 'salesExecutive', 'payments', 'latestDiscountApproval']);
 
             return response()->json([
                 'status' => true,
@@ -1008,13 +1182,19 @@ class DealController extends Controller
                 $dealQuery->whereDate('booking_date', '<=', $endDate);
             }
 
-            // Total Active Deals: Exclude cancelled deals
-            $totalDeals = (clone $dealQuery)->whereNotIn('deal_status', ['cancelled'])->count();
-            $totalGrossValue = (float) (clone $dealQuery)->whereNotIn('deal_status', ['cancelled'])->sum('net_amount');
+            // Total Active Deals: Exclude cancelled and pending-discount deals (rejected discounts proceed at original price)
+            $activeConfirmedDeals = (clone $dealQuery)
+                ->where('deal_status', '!=', 'cancelled')
+                ->where(function ($q) {
+                    $q->whereNull('discount_approval_status')
+                      ->orWhere('discount_approval_status', '!=', 'pending');
+                });
+            $totalDeals = (clone $activeConfirmedDeals)->count();
+            $totalGrossValue = (float) (clone $activeConfirmedDeals)->sum('net_amount');
             $totalCollected = (float) (clone $dealQuery)->sum('total_paid');
-            $totalPendingBalance = (float) (clone $dealQuery)->whereNotIn('deal_status', ['cancelled'])->sum('balance_due');
+            $totalPendingBalance = (float) (clone $activeConfirmedDeals)->sum('balance_due');
 
-            $activeBookings = (clone $dealQuery)->whereNotIn('deal_status', ['delivered', 'cancelled'])->count();
+            $activeBookings = (clone $activeConfirmedDeals)->where('deal_status', '!=', 'delivered')->count();
             $deliveredDeals = (clone $dealQuery)->where('deal_status', 'delivered')->count();
             $fullyPaidDeals = (clone $dealQuery)->where('payment_status', 'paid')->count();
             $pendingPaymentsCount = (clone $paymentQuery)->where('status', 'pending')->count();

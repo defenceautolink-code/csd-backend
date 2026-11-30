@@ -13,10 +13,14 @@ class DiscountApproval extends Model
 
     protected $fillable = [
         'lead_id',
+        'deal_id',
         'follow_up_id',
         'requested_by',
         'action_by',
         'discount_amount',
+        'cash_discount',
+        'accessories_discount',
+        'other_discount',
         'proposed_price',
         'reason',
         'status',
@@ -26,6 +30,9 @@ class DiscountApproval extends Model
 
     protected $casts = [
         'discount_amount' => 'float',
+        'cash_discount' => 'float',
+        'accessories_discount' => 'float',
+        'other_discount' => 'float',
         'proposed_price' => 'float',
         'action_at' => 'datetime',
     ];
@@ -36,6 +43,14 @@ class DiscountApproval extends Model
     public function lead()
     {
         return $this->belongsTo(Lead::class, 'lead_id');
+    }
+
+    /**
+     * Relationship: Linked Deal
+     */
+    public function deal()
+    {
+        return $this->belongsTo(Deal::class, 'deal_id');
     }
 
     /**

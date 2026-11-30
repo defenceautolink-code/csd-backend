@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Deal;
 use App\Models\DiscountApproval;
 use App\Models\Lead;
+use App\Models\LeadFollowUp;
 use App\Models\LeadStatus;
+use App\Models\Quotation;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +27,7 @@ class DiscountApprovalController extends Controller
                 'lead.brand',
                 'lead.model',
                 'lead.variant',
+                'deal',
                 'requestedByUser',
                 'actionByUser',
             ])->pending()->latest('id');
@@ -79,6 +83,7 @@ class DiscountApprovalController extends Controller
                 'lead.brand',
                 'lead.model',
                 'lead.variant',
+                'deal',
                 'requestedByUser',
                 'actionByUser',
             ])->latest('id');
@@ -154,6 +159,7 @@ class DiscountApprovalController extends Controller
                 'lead.brand',
                 'lead.model',
                 'lead.variant',
+                'deal',
                 'followUp',
                 'requestedByUser',
                 'actionByUser',
@@ -207,7 +213,7 @@ class DiscountApprovalController extends Controller
             $isApprove = in_array($action, ['approve', 'approved']);
             $finalStatus = $isApprove ? 'approved' : 'rejected';
 
-            $approval = DiscountApproval::with('lead')->find($id);
+            $approval = DiscountApproval::with(['lead', 'deal'])->find($id);
 
             if (!$approval) {
                 return response()->json([
@@ -225,36 +231,121 @@ class DiscountApprovalController extends Controller
             }
 
             $userId = $user ? $user->id : (User::whereIn('role', ['Super Admin', 'Sales Manager'])->first()?->id ?? User::first()?->id);
+            $actorName = $user?->name ?? 'Manager / Admin';
 
-            // Execute in database transaction to keep approval & lead status consistent
-            DB::transaction(function () use ($approval, $lead, $finalStatus, $userId, $request, $isApprove) {
+            // Execute in database transaction to keep approval, deal & lead status consistent
+            DB::transaction(function () use ($approval, $lead, $finalStatus, $userId, $actorName, $request, $isApprove) {
                 $approval->status = $finalStatus;
                 $approval->action_by = $userId;
                 $approval->action_at = now();
                 $approval->remarks = $request->input('remarks');
                 $approval->save();
 
-                $targetStatusName = 'Follow-up';
+                $deal = $approval->deal_id ? Deal::find($approval->deal_id) : null;
 
-                // Find or create the status in lead_statuses table
-                $leadStatus = LeadStatus::firstOrCreate(
-                    ['name' => $targetStatusName],
-                    ['status' => 'Active']
-                );
+                if ($deal) {
+                    if ($isApprove) {
+                        // Approve Deal -> Apply discount breakdown & confirm Deal Won
+                        $deal->discount_approval_status = 'approved';
+                        $deal->cash_discount = (float) ($approval->cash_discount ?? 0);
+                        $deal->accessories_discount = (float) ($approval->accessories_discount ?? 0);
+                        $deal->other_discount = (float) ($approval->other_discount ?? 0);
+                        $deal->discount_amount = (float) ($approval->discount_amount ?? 0);
+                        if (in_array($deal->deal_status, ['discount_pending', 'discount_rejected']) || empty($deal->deal_status)) {
+                            $deal->deal_status = 'booking_confirmed';
+                        }
+                        $deal->save();
+                        $deal->recalculateFinancials();
 
-                $lead->update([
-                    'status_id' => $leadStatus->id,
-                    'status_name' => $targetStatusName,
-                    'discount_approval_status' => $finalStatus,
-                    'approved_discount' => $isApprove ? (float) $approval->discount_amount : 0.00,
-                ]);
+                        if (!empty($deal->quotation_id)) {
+                            Quotation::where('id', $deal->quotation_id)->update(['status' => 'accepted']);
+                        }
+
+                        $dealWonStatus = LeadStatus::firstOrCreate(
+                            ['name' => 'Deal Won'],
+                            ['status' => 'Active']
+                        );
+
+                        $lead->update([
+                            'status_id' => $dealWonStatus->id,
+                            'status_name' => 'Deal Won',
+                            'discount_approval_status' => 'approved',
+                            'approved_discount' => (float) $approval->discount_amount,
+                        ]);
+
+                        LeadFollowUp::create([
+                            'lead_id' => $lead->id,
+                            'user_id' => $userId ?? $lead->assigned_to ?? 1,
+                            'user_name' => $actorName,
+                            'follow_up_date' => now()->format('Y-m-d'),
+                            'follow_up_time' => now()->format('H:i:s'),
+                            'type' => 'Deal Converted',
+                            'notes' => "Discount (₹" . number_format((float) $approval->discount_amount, 2) . ") approved by {$actorName}. Deal #{$deal->deal_number} is now Deal Won.",
+                            'next_follow_up_date' => null,
+                            'status' => 'Deal Won / Booking',
+                        ]);
+                    } else {
+                        // Reject Deal Discount -> Remove discount & restore original price; delivery stage remains Booking Confirmed
+                        $deal->discount_approval_status = 'rejected';
+                        $deal->cash_discount = 0.00;
+                        $deal->accessories_discount = 0.00;
+                        $deal->other_discount = 0.00;
+                        $deal->discount_amount = 0.00;
+                        if (in_array($deal->deal_status, ['discount_pending', 'discount_rejected']) || empty($deal->deal_status)) {
+                            $deal->deal_status = 'booking_confirmed';
+                        }
+                        $deal->save();
+                        $deal->recalculateFinancials();
+
+                        if (!empty($deal->quotation_id)) {
+                            Quotation::where('id', $deal->quotation_id)->update(['status' => 'accepted']);
+                        }
+
+                        $dealWonStatus = LeadStatus::firstOrCreate(
+                            ['name' => 'Deal Won'],
+                            ['status' => 'Active']
+                        );
+
+                        $lead->update([
+                            'status_id' => $dealWonStatus->id,
+                            'status_name' => 'Deal Won',
+                            'discount_approval_status' => 'rejected',
+                            'approved_discount' => 0.00,
+                        ]);
+
+                        LeadFollowUp::create([
+                            'lead_id' => $lead->id,
+                            'user_id' => $userId ?? $lead->assigned_to ?? 1,
+                            'user_name' => $actorName,
+                            'follow_up_date' => now()->format('Y-m-d'),
+                            'follow_up_time' => now()->format('H:i:s'),
+                            'type' => 'Deal Converted',
+                            'notes' => "Discount (₹" . number_format((float) $approval->discount_amount, 2) . ") rejected by {$actorName}. Deal #{$deal->deal_number} restored to original price (₹" . number_format((float) $deal->total_amount, 2) . ").",
+                            'next_follow_up_date' => null,
+                            'status' => 'Deal Won / Booking',
+                        ]);
+                    }
+                } else {
+                    $targetStatusName = 'Follow-up';
+                    $leadStatus = LeadStatus::firstOrCreate(
+                        ['name' => $targetStatusName],
+                        ['status' => 'Active']
+                    );
+
+                    $lead->update([
+                        'status_id' => $leadStatus->id,
+                        'status_name' => $targetStatusName,
+                        'discount_approval_status' => $finalStatus,
+                        'approved_discount' => $isApprove ? (float) $approval->discount_amount : 0.00,
+                    ]);
+                }
             });
 
-            $approval->refresh()->load(['lead', 'requestedByUser', 'actionByUser']);
+            $approval->refresh()->load(['lead', 'deal', 'requestedByUser', 'actionByUser']);
 
-            $actionMessage = $isApprove 
-                ? 'Discount request has been approved successfully.' 
-                : 'Discount request has been rejected.';
+            $actionMessage = $isApprove
+                ? ($approval->deal_id ? 'Discount approved! Deal is now confirmed as Deal Won.' : 'Discount request has been approved successfully.')
+                : ($approval->deal_id ? 'Discount rejected. Discount removed and original deal price restored.' : 'Discount request has been rejected.');
 
             return response()->json([
                 'status' => true,
@@ -303,13 +394,20 @@ class DiscountApprovalController extends Controller
             $requestedByName = 'Sales Executive';
         }
 
+        $deal = $approval->deal;
         $item = [
             'id' => $approval->id,
             'lead_id' => $approval->lead_id,
-            'customer_name' => $lead?->name ?? 'N/A',
-            'customer_phone' => $lead?->phone ?? 'N/A',
-            'vehicle_name' => $vehicleName ?? 'N/A',
+            'deal_id' => $approval->deal_id,
+            'deal_number' => $deal?->deal_number,
+            'total_amount' => $deal ? (float) $deal->total_amount : null,
+            'customer_name' => $deal?->customer_name ?? $lead?->name ?? 'N/A',
+            'customer_phone' => $deal?->customer_phone ?? $lead?->phone ?? 'N/A',
+            'vehicle_name' => $deal?->model_variant ?? $vehicleName ?? 'N/A',
             'requested_by_name' => $requestedByName,
+            'cash_discount' => (float) ($approval->cash_discount ?? 0),
+            'accessories_discount' => (float) ($approval->accessories_discount ?? 0),
+            'other_discount' => (float) ($approval->other_discount ?? 0),
             'discount_amount' => (float) $approval->discount_amount,
             'proposed_price' => $approval->proposed_price !== null ? (float) $approval->proposed_price : null,
             'reason' => $approval->reason ?? '',

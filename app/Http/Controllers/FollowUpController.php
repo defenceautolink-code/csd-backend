@@ -513,16 +513,6 @@ class FollowUpController extends Controller
             $proposedPrice = $request->filled('proposed_price') ? (float) $request->input('proposed_price') : null;
             $reason = $request->input('reason') ?: $request->input('notes');
 
-            if ($isDiscountRequested && $discountAmount <= 0) {
-                return response()->json([
-                    'status' => false,
-                    'message' => 'The discount_amount field is required and must be greater than 0 when requesting a discount.',
-                    'errors' => [
-                        'discount_amount' => ['The discount amount must be greater than 0 when is_discount_requested is true.'],
-                    ],
-                ], 422);
-            }
-
             $outcomeStr = trim($request->status ?? $request->outcome ?? 'Interested / Call Back');
             if ($outcomeStr === 'Deal Won / Booking') {
                 $outcomeStr = 'Deal Won';
@@ -540,45 +530,26 @@ class FollowUpController extends Controller
                 'next_follow_up_date' => $request->filled('next_follow_up_date') ? date('Y-m-d', strtotime($request->next_follow_up_date)) : null,
                 'next_follow_up_time' => $request->next_follow_up_time,
                 'status' => $outcomeStr,
-                'is_discount_requested' => $isDiscountRequested,
-                'discount_amount' => $isDiscountRequested ? $discountAmount : null,
-                'proposed_price' => $isDiscountRequested ? $proposedPrice : null,
+                'is_discount_requested' => false,
+                'discount_amount' => null,
+                'proposed_price' => null,
             ]);
 
-            if ($isDiscountRequested) {
-                // Create pending discount approval record
-                DiscountApproval::create([
-                    'lead_id' => $lead->id,
-                    'follow_up_id' => $followUp->id,
-                    'requested_by' => $userId,
-                    'discount_amount' => $discountAmount,
-                    'proposed_price' => $proposedPrice,
-                    'reason' => $reason,
-                    'status' => 'pending',
-                ]);
+            // Automatically transition lead status
+            if ($lead) {
+                if (stripos($outcomeStr, 'Deal Won') !== false || stripos($outcomeStr, 'Booking') !== false) {
+                    $targetLeadStatus = 'Deal & Booking';
+                } elseif (stripos($outcomeStr, 'Lost') !== false) {
+                    $targetLeadStatus = 'Lost';
+                } elseif (stripos($outcomeStr, 'Quotation Sent') !== false || stripos($outcomeStr, 'Quotation Send') !== false) {
+                    $targetLeadStatus = 'Quotation Sent';
+                } else {
+                    $targetLeadStatus = $request->lead_status_name ?: 'Follow-up';
+                }
 
                 $lead->update([
-                    'status_name' => 'Follow-up',
-                    'discount_approval_status' => 'pending',
-                    'requested_discount' => $discountAmount,
+                    'status_name' => $targetLeadStatus,
                 ]);
-            } else {
-                // Task 1 & 2: Automatically transition lead status
-                if ($lead) {
-                    if (stripos($outcomeStr, 'Deal Won') !== false || stripos($outcomeStr, 'Booking') !== false) {
-                        $targetLeadStatus = 'Deal & Booking';
-                    } elseif (stripos($outcomeStr, 'Lost') !== false) {
-                        $targetLeadStatus = 'Lost';
-                    } elseif (stripos($outcomeStr, 'Quotation Sent') !== false || stripos($outcomeStr, 'Quotation Send') !== false) {
-                        $targetLeadStatus = 'Quotation Sent';
-                    } else {
-                        $targetLeadStatus = $request->lead_status_name ?: 'Follow-up';
-                    }
-
-                    $lead->update([
-                        'status_name' => $targetLeadStatus,
-                    ]);
-                }
             }
 
             $followUp->load(['user', 'lead', 'discountApproval']);
