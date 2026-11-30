@@ -131,6 +131,17 @@ class VehicleVariantController extends Controller
                 'price' => $request->price,
                 'previous_price' => null, // NULL when created for the first time
                 'ex_showroom_price' => $request->price,
+                'gujarat_rto' => (float) ($request->input('gujarat_rto', 0) ?? 0),
+                'bh_rto' => (float) ($request->input('bh_rto', 0) ?? 0),
+                'crtm' => (float) ($request->input('crtm', 0) ?? 0),
+                'insurance' => (float) ($request->input('insurance', 0) ?? 0),
+                'accessories' => (float) ($request->input('accessories', 0) ?? 0),
+                'amc' => (float) ($request->input('amc', 0) ?? 0),
+                'ms_rewards' => (float) ($request->input('ms_rewards', 0) ?? 0),
+                'service_charge' => (float) ($request->input('service_charge', 0) ?? 0),
+                'model_difference' => (float) ($request->input('model_difference', 0) ?? 0),
+                'transportation' => (float) ($request->input('transportation', 0) ?? 0),
+                'on_road_price' => (float) $request->price,
                 'status' => ucfirst(strtolower($request->status)),
             ]);
 
@@ -212,6 +223,19 @@ class VehicleVariantController extends Controller
             $oldPrice = (float) ($variant->price > 0 ? $variant->price : $variant->ex_showroom_price);
             $newPrice = (float) $request->price;
 
+            $chargeFields = [
+                'gujarat_rto',
+                'bh_rto',
+                'crtm',
+                'insurance',
+                'accessories',
+                'amc',
+                'ms_rewards',
+                'service_charge',
+                'model_difference',
+                'transportation',
+            ];
+
             $updateData = [
                 'name' => $request->name,
                 'brand_id' => $request->brand_id,
@@ -220,6 +244,18 @@ class VehicleVariantController extends Controller
                 'ex_showroom_price' => $newPrice,
                 'status' => ucfirst(strtolower($request->status)),
             ];
+
+            foreach ($chargeFields as $field) {
+                if ($request->has($field) && $request->input($field) !== null && $request->input($field) !== '') {
+                    $updateData[$field] = (float) $request->input($field);
+                }
+            }
+
+            $onRoadTotal = $newPrice;
+            foreach ($chargeFields as $field) {
+                $onRoadTotal += (float) ($updateData[$field] ?? $variant->$field ?? 0);
+            }
+            $updateData['on_road_price'] = round($onRoadTotal, 2);
 
             // Update previous_price if price has changed
             if ($oldPrice > 0 && (float) $oldPrice !== (float) $newPrice) {
@@ -262,13 +298,39 @@ class VehicleVariantController extends Controller
             $request->validate([
                 'variants' => 'required|array|min:1',
                 'variants.*.id' => 'required|exists:vehicle_variants,id',
-                'variants.*.revised_price' => 'required|numeric|min:0',
+                'variants.*.revised_price' => 'nullable|numeric|min:0',
+                'variants.*.csd_price' => 'nullable|numeric|min:0',
+                'variants.*.gujarat_rto' => 'nullable|numeric|min:0',
+                'variants.*.bh_rto' => 'nullable|numeric|min:0',
+                'variants.*.crtm' => 'nullable|numeric|min:0',
+                'variants.*.insurance' => 'nullable|numeric|min:0',
+                'variants.*.accessories' => 'nullable|numeric|min:0',
+                'variants.*.amc' => 'nullable|numeric|min:0',
+                'variants.*.ms_rewards' => 'nullable|numeric|min:0',
+                'variants.*.service_charge' => 'nullable|numeric|min:0',
+                'variants.*.model_difference' => 'nullable|numeric|min:0',
+                'variants.*.transportation' => 'nullable|numeric|min:0',
             ]);
 
             $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
-            $updatedByName = $user ? trim("{$user->first_name} {$user->last_name}") : 'System Admin';
+            $updatedByName = $user ? ($user->name ?: trim(($user->first_name ?? '') . ' ' . ($user->last_name ?? ''))) : 'System Admin';
+            if (empty(trim($updatedByName))) {
+                $updatedByName = 'System Admin';
+            }
 
             $updatedVariants = [];
+            $chargeFields = [
+                'gujarat_rto',
+                'bh_rto',
+                'crtm',
+                'insurance',
+                'accessories',
+                'amc',
+                'ms_rewards',
+                'service_charge',
+                'model_difference',
+                'transportation',
+            ];
 
             foreach ($request->variants as $item) {
                 $variant = VehicleVariant::with(['brand', 'model'])->find($item['id']);
@@ -277,26 +339,49 @@ class VehicleVariantController extends Controller
                 }
 
                 $oldExShowroom = (float) ($variant->price > 0 ? $variant->price : ($variant->ex_showroom_price > 0 ? $variant->ex_showroom_price : 0.00));
-                $revisedExShowroom = (float) $item['revised_price'];
+                $revisedExShowroom = isset($item['revised_price']) && $item['revised_price'] !== ''
+                    ? (float) $item['revised_price']
+                    : (isset($item['csd_price']) && $item['csd_price'] !== '' ? (float) $item['csd_price'] : $oldExShowroom);
 
-                // 1. Store old Ex-Showroom price in previous_price column
-                $variant->previous_price = $oldExShowroom > 0 ? $oldExShowroom : null;
+                $previousOnRoad = (float) $variant->calculated_on_road_price;
+
+                // 1. Store old CSD Price in previous_price only if CSD Price changed
+                if ($oldExShowroom > 0 && $oldExShowroom !== $revisedExShowroom) {
+                    $variant->previous_price = $oldExShowroom;
+                }
                 $variant->price = $revisedExShowroom;
                 $variant->ex_showroom_price = $revisedExShowroom;
 
-                // Dynamic On-Road calculations
-                $rtoTax = (float) ($variant->rto_road_tax > 0 ? $variant->rto_road_tax : round($revisedExShowroom * 0.10, 2));
-                $insurance = (float) ($variant->insurance > 0 ? $variant->insurance : 68000.00);
-                $fastagLogistics = (float) ($variant->fastag_logistics > 0 ? $variant->fastag_logistics : 2500.00);
+                // 2. Update all 10 breakdown charge fields (defaulting to existing value or 0)
+                foreach ($chargeFields as $field) {
+                    if (array_key_exists($field, $item) && $item[$field] !== null && $item[$field] !== '') {
+                        $variant->$field = (float) $item[$field];
+                    } else {
+                        $variant->$field = (float) ($variant->$field ?? 0.00);
+                    }
+                }
 
-                $previousOnRoad = round($oldExShowroom + $rtoTax + $insurance + $fastagLogistics, 2);
-                $revisedOnRoad = round($revisedExShowroom + $rtoTax + $insurance + $fastagLogistics, 2);
+                $revisedOnRoad = round(
+                    $revisedExShowroom
+                    + (float) $variant->gujarat_rto
+                    + (float) $variant->bh_rto
+                    + (float) $variant->crtm
+                    + (float) $variant->insurance
+                    + (float) $variant->accessories
+                    + (float) $variant->amc
+                    + (float) $variant->ms_rewards
+                    + (float) $variant->service_charge
+                    + (float) $variant->model_difference
+                    + (float) $variant->transportation,
+                    2
+                );
                 $netDifference = round($revisedExShowroom - $oldExShowroom, 2);
 
+                $variant->rto_road_tax = (float) $variant->gujarat_rto;
                 $variant->on_road_price = $revisedOnRoad;
                 $variant->save();
 
-                // 2. Audit Log Entry in vehicle_price_logs table
+                // 3. Audit Log Entry in vehicle_price_logs table
                 $modelVariantName = $variant->model ? "{$variant->name} ({$variant->model->name})" : $variant->name;
                 $brandName = $variant->brand ? $variant->brand->name : ($variant->model?->brand_name ?? 'Maruti Suzuki');
 
@@ -309,9 +394,9 @@ class VehicleVariantController extends Controller
                     'previous_ex_showroom' => $oldExShowroom,
                     'revised_ex_showroom' => $revisedExShowroom,
                     'net_difference' => $netDifference,
-                    'rto_road_tax' => $rtoTax,
-                    'insurance' => $insurance,
-                    'fastag_logistics' => $fastagLogistics,
+                    'rto_road_tax' => (float) $variant->gujarat_rto,
+                    'insurance' => (float) $variant->insurance,
+                    'fastag_logistics' => (float) $variant->transportation,
                     'previous_on_road' => $previousOnRoad,
                     'revised_on_road' => $revisedOnRoad,
                     'updated_by_id' => $user?->id,
@@ -326,7 +411,18 @@ class VehicleVariantController extends Controller
                     'previous_price' => $variant->previous_price,
                     'price' => $variant->price,
                     'ex_showroom_price' => $variant->ex_showroom_price,
+                    'gujarat_rto' => (float) $variant->gujarat_rto,
+                    'bh_rto' => (float) $variant->bh_rto,
+                    'crtm' => (float) $variant->crtm,
+                    'insurance' => (float) $variant->insurance,
+                    'accessories' => (float) $variant->accessories,
+                    'amc' => (float) $variant->amc,
+                    'ms_rewards' => (float) $variant->ms_rewards,
+                    'service_charge' => (float) $variant->service_charge,
+                    'model_difference' => (float) $variant->model_difference,
+                    'transportation' => (float) $variant->transportation,
                     'on_road_price' => $variant->on_road_price,
+                    'calculated_on_road_price' => $variant->calculated_on_road_price,
                 ];
             }
 

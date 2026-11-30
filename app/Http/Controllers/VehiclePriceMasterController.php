@@ -122,9 +122,16 @@ class VehiclePriceMasterController extends Controller
             $request->validate([
                 'variant_id' => 'required|exists:vehicle_variants,id',
                 'ex_showroom_price' => 'required|numeric|min:0',
-                'rto_road_tax' => 'nullable|numeric|min:0',
+                'gujarat_rto' => 'nullable|numeric|min:0',
+                'bh_rto' => 'nullable|numeric|min:0',
+                'crtm' => 'nullable|numeric|min:0',
                 'insurance' => 'nullable|numeric|min:0',
-                'fastag_logistics' => 'nullable|numeric|min:0',
+                'accessories' => 'nullable|numeric|min:0',
+                'amc' => 'nullable|numeric|min:0',
+                'ms_rewards' => 'nullable|numeric|min:0',
+                'service_charge' => 'nullable|numeric|min:0',
+                'model_difference' => 'nullable|numeric|min:0',
+                'transportation' => 'nullable|numeric|min:0',
             ]);
 
             $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
@@ -136,21 +143,40 @@ class VehiclePriceMasterController extends Controller
             $previousOnRoad = (float) $variant->calculated_on_road_price;
 
             $revisedExShowroom = (float) $request->ex_showroom_price;
-            $rtoTax = $request->has('rto_road_tax') ? (float) $request->rto_road_tax : round($revisedExShowroom * 0.10, 2);
-            $insurance = $request->has('insurance') ? (float) $request->insurance : 68000.00;
-            $fastagLogistics = $request->has('fastag_logistics') ? (float) $request->fastag_logistics : 2500.00;
+            $gujaratRto = (float) ($request->input('gujarat_rto', $request->input('rto_road_tax', $variant->gujarat_rto ?? 0)) ?? 0);
+            $bhRto = (float) ($request->input('bh_rto', $variant->bh_rto ?? 0) ?? 0);
+            $crtm = (float) ($request->input('crtm', $variant->crtm ?? 0) ?? 0);
+            $insurance = (float) ($request->input('insurance', $variant->insurance ?? 0) ?? 0);
+            $accessories = (float) ($request->input('accessories', $variant->accessories ?? 0) ?? 0);
+            $amc = (float) ($request->input('amc', $variant->amc ?? 0) ?? 0);
+            $msRewards = (float) ($request->input('ms_rewards', $variant->ms_rewards ?? 0) ?? 0);
+            $serviceCharge = (float) ($request->input('service_charge', $variant->service_charge ?? 0) ?? 0);
+            $modelDifference = (float) ($request->input('model_difference', $variant->model_difference ?? 0) ?? 0);
+            $transportation = (float) ($request->input('transportation', $request->input('fastag_logistics', $variant->transportation ?? 0)) ?? 0);
 
-            $revisedOnRoad = round($revisedExShowroom + $rtoTax + $insurance + $fastagLogistics, 2);
+            $revisedOnRoad = round(
+                $revisedExShowroom + $gujaratRto + $bhRto + $crtm + $insurance + $accessories + $amc + $msRewards + $serviceCharge + $modelDifference + $transportation,
+                2
+            );
             $netDifference = round($revisedExShowroom - $previousExShowroom, 2);
 
             // Update Variant Record
             $variant->update([
                 'price' => $revisedExShowroom,
-                'previous_price' => $previousExShowroom,
+                'previous_price' => $previousExShowroom !== $revisedExShowroom ? $previousExShowroom : $variant->previous_price,
                 'ex_showroom_price' => $revisedExShowroom,
-                'rto_road_tax' => $rtoTax,
+                'gujarat_rto' => $gujaratRto,
+                'bh_rto' => $bhRto,
+                'crtm' => $crtm,
+                'rto_road_tax' => $gujaratRto,
                 'insurance' => $insurance,
-                'fastag_logistics' => $fastagLogistics,
+                'accessories' => $accessories,
+                'amc' => $amc,
+                'ms_rewards' => $msRewards,
+                'service_charge' => $serviceCharge,
+                'model_difference' => $modelDifference,
+                'transportation' => $transportation,
+                'fastag_logistics' => $transportation,
                 'on_road_price' => $revisedOnRoad,
             ]);
 
@@ -167,9 +193,9 @@ class VehiclePriceMasterController extends Controller
                 'previous_ex_showroom' => $previousExShowroom,
                 'revised_ex_showroom' => $revisedExShowroom,
                 'net_difference' => $netDifference,
-                'rto_road_tax' => $rtoTax,
+                'rto_road_tax' => $gujaratRto,
                 'insurance' => $insurance,
-                'fastag_logistics' => $fastagLogistics,
+                'fastag_logistics' => $transportation,
                 'previous_on_road' => $previousOnRoad,
                 'revised_on_road' => $revisedOnRoad,
                 'updated_by_id' => $user?->id,
@@ -179,7 +205,7 @@ class VehiclePriceMasterController extends Controller
             ]);
 
             $formData = $this->buildUpdateFormData($variant->fresh(['brand', 'model']));
-            $onRoadBreakdown = $this->calculateOnRoadBreakdown($revisedExShowroom, $rtoTax, $insurance, $fastagLogistics, $variant);
+            $onRoadBreakdown = $this->calculateOnRoadBreakdown($revisedExShowroom, $gujaratRto, $insurance, $transportation, $variant->fresh());
 
             return response()->json([
                 'status' => true,
@@ -289,10 +315,17 @@ class VehiclePriceMasterController extends Controller
 
             $variant = VehicleVariant::with(['brand', 'model'])->findOrFail($request->variant_id);
             $exShowroom = (float) ($variant->ex_showroom_price > 0 ? $variant->ex_showroom_price : $variant->price);
-            $rtoTax = (float) ($variant->rto_road_tax > 0 ? $variant->rto_road_tax : round($exShowroom * 0.10, 2));
-            $insurance = (float) ($variant->insurance > 0 ? $variant->insurance : 68000.00);
-            $fastag = (float) ($variant->fastag_logistics > 0 ? $variant->fastag_logistics : 2500.00);
-            $onRoad = round($exShowroom + $rtoTax + $insurance + $fastag, 2);
+            $gujaratRto = (float) ($variant->gujarat_rto ?? 0);
+            $bhRto = (float) ($variant->bh_rto ?? 0);
+            $crtm = (float) ($variant->crtm ?? 0);
+            $insurance = (float) ($variant->insurance ?? 0);
+            $accessories = (float) ($variant->accessories ?? 0);
+            $amc = (float) ($variant->amc ?? 0);
+            $msRewards = (float) ($variant->ms_rewards ?? 0);
+            $serviceCharge = (float) ($variant->service_charge ?? 0);
+            $modelDifference = (float) ($variant->model_difference ?? 0);
+            $transportation = (float) ($variant->transportation ?? 0);
+            $onRoad = round($exShowroom + $gujaratRto + $bhRto + $crtm + $insurance + $accessories + $amc + $msRewards + $serviceCharge + $modelDifference + $transportation, 2);
 
             $quotationNumber = 'QUO-' . date('Y') . '-' . str_pad((string) (Quotation::count() + 1), 4, '0', STR_PAD_LEFT);
 
@@ -307,10 +340,17 @@ class VehiclePriceMasterController extends Controller
                         'variant_name' => $variant->name,
                     ],
                     'pricing_breakdown' => [
-                        'ex_showroom_price' => $exShowroom,
-                        'rto_road_tax' => $rtoTax,
+                        'csd_price' => $exShowroom,
+                        'gujarat_rto' => $gujaratRto,
+                        'bh_rto' => $bhRto,
+                        'crtm' => $crtm,
                         'insurance' => $insurance,
-                        'fastag_logistics' => $fastag,
+                        'accessories' => $accessories,
+                        'amc' => $amc,
+                        'ms_rewards' => $msRewards,
+                        'service_charge' => $serviceCharge,
+                        'model_difference' => $modelDifference,
+                        'transportation' => $transportation,
                         'total_estimated_on_road_price' => $onRoad,
                         'formatted_on_road_price' => "₹" . number_format($onRoad, 0),
                     ],
@@ -341,19 +381,33 @@ class VehiclePriceMasterController extends Controller
 
             $exportData = $variants->map(function ($v) {
                 $exShowroom = (float) ($v->ex_showroom_price > 0 ? $v->ex_showroom_price : $v->price);
-                $rto = (float) ($v->rto_road_tax > 0 ? $v->rto_road_tax : round($exShowroom * 0.10, 2));
-                $insurance = (float) ($v->insurance > 0 ? $v->insurance : 68000.00);
-                $fastag = (float) ($v->fastag_logistics > 0 ? $v->fastag_logistics : 2500.00);
-                $onRoad = round($exShowroom + $rto + $insurance + $fastag, 2);
+                $gujaratRto = (float) ($v->gujarat_rto ?? 0);
+                $bhRto = (float) ($v->bh_rto ?? 0);
+                $crtm = (float) ($v->crtm ?? 0);
+                $insurance = (float) ($v->insurance ?? 0);
+                $accessories = (float) ($v->accessories ?? 0);
+                $amc = (float) ($v->amc ?? 0);
+                $msRewards = (float) ($v->ms_rewards ?? 0);
+                $serviceCharge = (float) ($v->service_charge ?? 0);
+                $modelDifference = (float) ($v->model_difference ?? 0);
+                $transportation = (float) ($v->transportation ?? 0);
+                $onRoad = round($exShowroom + $gujaratRto + $bhRto + $crtm + $insurance + $accessories + $amc + $msRewards + $serviceCharge + $modelDifference + $transportation, 2);
 
                 return [
                     'brand' => $v->brand?->name ?? 'N/A',
                     'model' => $v->model?->name ?? 'N/A',
                     'variant' => $v->name,
-                    'ex_showroom_price' => $exShowroom,
-                    'rto_road_tax' => $rto,
+                    'csd_price' => $exShowroom,
+                    'gujarat_rto' => $gujaratRto,
+                    'bh_rto' => $bhRto,
+                    'crtm' => $crtm,
                     'insurance' => $insurance,
-                    'fastag_logistics' => $fastag,
+                    'accessories' => $accessories,
+                    'amc' => $amc,
+                    'ms_rewards' => $msRewards,
+                    'service_charge' => $serviceCharge,
+                    'model_difference' => $modelDifference,
+                    'transportation' => $transportation,
                     'on_road_price' => $onRoad,
                     'status' => $v->status,
                 ];
@@ -404,9 +458,16 @@ class VehiclePriceMasterController extends Controller
         }
 
         $exShowroom = (float) ($variant->ex_showroom_price > 0 ? $variant->ex_showroom_price : $variant->price);
-        $rtoTax = (float) ($variant->rto_road_tax > 0 ? $variant->rto_road_tax : round($exShowroom * 0.10, 2));
-        $insurance = (float) ($variant->insurance > 0 ? $variant->insurance : 68000.00);
-        $fastag = (float) ($variant->fastag_logistics > 0 ? $variant->fastag_logistics : 2500.00);
+        $gujaratRto = (float) ($variant->gujarat_rto ?? 0);
+        $bhRto = (float) ($variant->bh_rto ?? 0);
+        $crtm = (float) ($variant->crtm ?? 0);
+        $insurance = (float) ($variant->insurance ?? 0);
+        $accessories = (float) ($variant->accessories ?? 0);
+        $amc = (float) ($variant->amc ?? 0);
+        $msRewards = (float) ($variant->ms_rewards ?? 0);
+        $serviceCharge = (float) ($variant->service_charge ?? 0);
+        $modelDifference = (float) ($variant->model_difference ?? 0);
+        $transportation = (float) ($variant->transportation ?? 0);
 
         return [
             'vehicle_brand' => $variant->brand?->name ?? ($variant->model?->brand_name ?? 'Maruti Suzuki'),
@@ -417,12 +478,21 @@ class VehiclePriceMasterController extends Controller
             'variant_id' => $variant->id,
             'ex_showroom_price' => $exShowroom,
             'formatted_ex_showroom' => '₹ ' . number_format($exShowroom, 0),
-            'rto_road_tax' => $rtoTax,
-            'formatted_rto_road_tax' => '₹ ' . number_format($rtoTax, 0),
+            'gujarat_rto' => $gujaratRto,
+            'bh_rto' => $bhRto,
+            'crtm' => $crtm,
+            'rto_road_tax' => $gujaratRto,
+            'formatted_rto_road_tax' => '₹ ' . number_format($gujaratRto, 0),
             'insurance' => $insurance,
             'formatted_insurance' => '₹ ' . number_format($insurance, 0),
-            'fastag_logistics' => $fastag,
-            'formatted_fastag_logistics' => '₹ ' . number_format($fastag, 0),
+            'accessories' => $accessories,
+            'amc' => $amc,
+            'ms_rewards' => $msRewards,
+            'service_charge' => $serviceCharge,
+            'model_difference' => $modelDifference,
+            'transportation' => $transportation,
+            'fastag_logistics' => $transportation,
+            'formatted_fastag_logistics' => '₹ ' . number_format($transportation, 0),
         ];
     }
 

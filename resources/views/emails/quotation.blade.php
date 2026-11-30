@@ -36,34 +36,33 @@
     }
 
     // 3. PARAMETER VALUES
-    $csdPrice = ($firstItem && $firstItem->unit_price > 0) ? number_format($firstItem->unit_price, 0) : '';
-    $msReward = ($firstItem && $firstItem->discount > 0) ? number_format($firstItem->discount, 0) : ($quotation->discount > 0 ? number_format($quotation->discount, 0) : 'N.A');
+    $csdPrice = ($firstItem && $firstItem->unit_price > 0) ? number_format($firstItem->unit_price, 0) : '0';
 
-    $findVal = function($pattern) use ($quotation) {
-        $it = $quotation->items->first(function($item) use ($pattern) {
-            return stripos($item->item_name ?? '', $pattern) !== false;
-        });
-        if (!$it || !$it->unit_price || $it->unit_price <= 0) {
-            return 'N.A';
+    $findVal = function(array $patterns) use ($quotation) {
+        foreach ($patterns as $pattern) {
+            $it = $quotation->items->first(function($item) use ($pattern) {
+                return stripos($item->item_name ?? '', $pattern) !== false;
+            });
+            if ($it && $it->unit_price && $it->unit_price > 0) {
+                return number_format($it->unit_price, 0);
+            }
         }
-        return number_format($it->unit_price, 0);
+        return '0';
     };
 
-    $gjRto = $findVal('Gujarat State RTO');
-    if ($gjRto === 'N.A') $gjRto = $findVal('GJ RTO');
-
-    $bhRto = $findVal('BH Series');
-    if ($bhRto === 'N.A') $bhRto = $findVal('BH RTO');
-    if ($bhRto === 'N.A') $bhRto = $findVal('BH');
-
-    $crtm = $findVal('CRTM');
-    $insurance = $findVal('Insurance');
-    $accessories = $findVal('Accessories');
-    $warranty = $findVal('Warranty');
-    $diffAmtCash = $findVal('Difference');
-    if ($diffAmtCash === 'N.A') $diffAmtCash = $findVal('Cash Adjustment');
-    if ($diffAmtCash === 'N.A') $diffAmtCash = $findVal('DIFFERENCE AMT CASH');
-    if ($diffAmtCash === 'N.A') $diffAmtCash = $findVal('Cash');
+    $gjRto = $findVal(['Gujarat RTO', 'Gujarat State RTO', 'GJ RTO']);
+    $bhRto = $findVal(['BH RTO', 'BH Series']);
+    $crtm = $findVal(['CRTM']);
+    $insurance = $findVal(['Insurance']);
+    $accessories = $findVal(['Accessories']);
+    $amc = $findVal(['AMC']);
+    $msRewardVal = $findVal(['MS Rewards', 'M.S REWORD']);
+    $msReward = $msRewardVal !== '0'
+        ? $msRewardVal
+        : (($firstItem && $firstItem->discount > 0) ? number_format($firstItem->discount, 0) : ($quotation->discount > 0 ? number_format($quotation->discount, 0) : '0'));
+    $serviceCharge = $findVal(['Service Charge']);
+    $modelDifference = $findVal(['Model Difference']);
+    $transportation = $findVal(['Transportation']);
 
     $displayDate = \Carbon\Carbon::parse($quotation->quotation_date ?? now())->format('d.m.y');
     $clientName = strtoupper($quotation->customer_name ?? '');
@@ -453,14 +452,14 @@
                         <tbody>
                             <tr>
                                 <td>CSD PRICE</td>
-                                <td class="col-right" style="font-weight: 700;">{{ $csdPrice ?: 'N.A' }}</td>
+                                <td class="col-right" style="font-weight: 700;">{{ $csdPrice }}</td>
                             </tr>
                             <tr>
-                                <td>GJ RTO</td>
+                                <td>GUJARAT RTO</td>
                                 <td class="col-right">{{ $gjRto }}</td>
                             </tr>
                             <tr>
-                                <td>BH RTO * APPOROX</td>
+                                <td>BH RTO</td>
                                 <td class="col-right">{{ $bhRto }}</td>
                             </tr>
                             <tr>
@@ -476,19 +475,27 @@
                                 <td class="col-right" style="font-weight: 700;">{{ $accessories }}</td>
                             </tr>
                             <tr>
-                                <td>WARRANTY</td>
-                                <td class="col-right">{{ $warranty }}</td>
+                                <td>AMC</td>
+                                <td class="col-right">{{ $amc }}</td>
                             </tr>
                             <tr>
-                                <td>M.S REWORD</td>
+                                <td>MS REWARDS</td>
                                 <td class="col-right">{{ $msReward }}</td>
                             </tr>
                             <tr>
-                                <td>DIFFERENCE AMT CASH</td>
-                                <td class="col-right">{{ $diffAmtCash }}</td>
+                                <td>SERVICE CHARGE</td>
+                                <td class="col-right">{{ $serviceCharge }}</td>
+                            </tr>
+                            <tr>
+                                <td>MODEL DIFFERENCE</td>
+                                <td class="col-right">{{ $modelDifference }}</td>
+                            </tr>
+                            <tr>
+                                <td>TRANSPORTATION</td>
+                                <td class="col-right">{{ $transportation }}</td>
                             </tr>
                             <tr class="row-total-bar">
-                                <td class="total-title">ESTIMATED ON-ROAD PRICE</td>
+                                <td class="total-title">ON ROAD</td>
                                 <td class="total-amount">₹ {{ $grandTotal }}/-</td>
                             </tr>
                         </tbody>
