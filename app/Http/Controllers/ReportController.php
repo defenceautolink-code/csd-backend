@@ -327,44 +327,25 @@ class ReportController extends Controller
         $prevLeads = $prevLeadQuery->count();
         $prevDeals = $prevDealQuery->count();
 
-        // Check if database records exist or compute fallback baseline values if empty
-        $isBaseline = ($currentRevenue == 0 && $totalLeadsCount == 0);
+        $revenueAmount = $currentRevenue;
+        $revenueGrowth = $prevRevenue > 0
+            ? round((($currentRevenue - $prevRevenue) / $prevRevenue) * 100, 1)
+            : 0.0;
+        $revenueGrowthLabel = ($revenueGrowth >= 0 ? "+{$revenueGrowth}%" : "{$revenueGrowth}%") . " vs last period";
 
-        if ($isBaseline) {
-            // Baseline metrics matching default presentation if database records are empty
-            $revenueAmount = 184500000.00; // ₹18.45 Cr
-            $revenueGrowth = 22.4;
-            $revenueGrowthLabel = "+22.4% vs last quarter";
+        $totalExpenses = (float) Expense::query()->sum('amount');
+        $grossMarginAmount = $revenueAmount > 0
+            ? ($totalExpenses > 0 ? max(0, $revenueAmount - $totalExpenses) : round($revenueAmount * 0.118, 2))
+            : 0.0;
+        $grossMarginPercent = $revenueAmount > 0 ? round(($grossMarginAmount / $revenueAmount) * 100, 1) : 0.0;
 
-            $grossMarginAmount = 21800000.00; // ₹2.18 Cr
-            $grossMarginPercent = 11.8;
+        $conversionRate = $totalLeadsCount > 0 ? round(($currentDealsCount / $totalLeadsCount) * 100, 1) : 0.0;
+        $prevConversionRate = ($prevLeads > 0 && $prevDeals > 0) ? round(($prevDeals / $prevLeads) * 100, 1) : 0.0;
+        $conversionGrowth = round($conversionRate - $prevConversionRate, 1);
+        $conversionGrowthLabel = ($conversionGrowth >= 0 ? "+{$conversionGrowth}%" : "{$conversionGrowth}%") . " higher closing rate";
 
-            $conversionRate = 34.8;
-            $conversionGrowth = 4.2;
-            $conversionGrowthLabel = "+4.2% higher closing rate";
-
-            $avgTicketSize = 2880000.00; // ₹28.8 Lakhs
-            $ticketDriverLabel = "SUV & Hybrid driven";
-        } else {
-            $revenueAmount = $currentRevenue;
-            $revenueGrowth = $prevRevenue > 0
-                ? round((($currentRevenue - $prevRevenue) / $prevRevenue) * 100, 1)
-                : 22.4;
-            $revenueGrowthLabel = ($revenueGrowth >= 0 ? "+{$revenueGrowth}%" : "{$revenueGrowth}%") . " vs last period";
-
-            // Gross margin calculation based on revenue minus expenses or standard 11.8% estimate
-            $totalExpenses = (float) Expense::query()->sum('amount');
-            $grossMarginAmount = $totalExpenses > 0 ? max(0, $revenueAmount - $totalExpenses) : round($revenueAmount * 0.118, 2);
-            $grossMarginPercent = $revenueAmount > 0 ? round(($grossMarginAmount / $revenueAmount) * 100, 1) : 11.8;
-
-            $conversionRate = $totalLeadsCount > 0 ? round(($currentDealsCount / $totalLeadsCount) * 100, 1) : 34.8;
-            $prevConversionRate = ($prevLeads > 0 && $prevDeals > 0) ? round(($prevDeals / $prevLeads) * 100, 1) : 30.6;
-            $conversionGrowth = round($conversionRate - $prevConversionRate, 1);
-            $conversionGrowthLabel = ($conversionGrowth >= 0 ? "+{$conversionGrowth}%" : "{$conversionGrowth}%") . " higher closing rate";
-
-            $avgTicketSize = $currentDealsCount > 0 ? round($revenueAmount / $currentDealsCount, 2) : 2880000.00;
-            $ticketDriverLabel = "SUV & Hybrid driven";
-        }
+        $avgTicketSize = $currentDealsCount > 0 ? round($revenueAmount / $currentDealsCount, 2) : 0.0;
+        $ticketDriverLabel = $currentDealsCount > 0 ? "Active deals driven" : "No deals closed yet";
 
         return [
             'total_vehicle_sales_revenue' => [
@@ -414,40 +395,6 @@ class ReportController extends Controller
               });
         })->count();
 
-        // Baseline values if live database records are not populated yet
-        if ($totalInquiries === 0) {
-            return [
-                [
-                    'stage_number' => 1,
-                    'label' => '1. Total Inquiries Captured',
-                    'count' => 1284,
-                    'unit_label' => 'Inquiries',
-                    'percentage' => 100.0,
-                ],
-                [
-                    'stage_number' => 2,
-                    'label' => '2. Contacted & Validated',
-                    'count' => 898,
-                    'unit_label' => 'Leads',
-                    'percentage' => 70.0,
-                ],
-                [
-                    'stage_number' => 3,
-                    'label' => '3. Official Quotations Sent',
-                    'count' => 246,
-                    'unit_label' => 'Quotes',
-                    'percentage' => 19.2,
-                ],
-                [
-                    'stage_number' => 4,
-                    'label' => '4. Final Closed Deliveries (Won)',
-                    'count' => 64,
-                    'unit_label' => 'Bookings',
-                    'percentage' => 5.0,
-                ],
-            ];
-        }
-
         $base = max(1, $totalInquiries);
 
         return [
@@ -456,7 +403,7 @@ class ReportController extends Controller
                 'label' => '1. Total Inquiries Captured',
                 'count' => $totalInquiries,
                 'unit_label' => 'Inquiries',
-                'percentage' => 100.0,
+                'percentage' => $totalInquiries > 0 ? 100.0 : 0.0,
             ],
             [
                 'stage_number' => 2,
@@ -527,62 +474,6 @@ class ReportController extends Controller
                     'formatted_revenue' => $this->formatCurrencyInr($revenue),
                 ];
             }
-        }
-
-        // Return baseline curated source list if no database leads exist yet
-        if (empty($sourceAttributions)) {
-            return [
-                [
-                    'source_id' => 1,
-                    'acquisition_channel' => 'Showroom Walk-in',
-                    'total_leads' => 420,
-                    'won_deals' => 28,
-                    'conversion_rate' => 6.67,
-                    'formatted_conversion' => '6.67%',
-                    'revenue' => 89500000.00,
-                    'formatted_revenue' => '₹8.95 Cr',
-                ],
-                [
-                    'source_id' => 2,
-                    'acquisition_channel' => 'Meta Ads (FB/Insta)',
-                    'total_leads' => 380,
-                    'won_deals' => 16,
-                    'conversion_rate' => 4.21,
-                    'formatted_conversion' => '4.21%',
-                    'revenue' => 42000000.00,
-                    'formatted_revenue' => '₹4.20 Cr',
-                ],
-                [
-                    'source_id' => 3,
-                    'acquisition_channel' => 'Website Inquiry',
-                    'total_leads' => 245,
-                    'won_deals' => 11,
-                    'conversion_rate' => 4.49,
-                    'formatted_conversion' => '4.49%',
-                    'revenue' => 28500000.00,
-                    'formatted_revenue' => '₹2.85 Cr',
-                ],
-                [
-                    'source_id' => 4,
-                    'acquisition_channel' => 'Customer Referral',
-                    'total_leads' => 115,
-                    'won_deals' => 7,
-                    'conversion_rate' => 6.08,
-                    'formatted_conversion' => '6.08%',
-                    'revenue' => 18500000.00,
-                    'formatted_revenue' => '₹1.85 Cr',
-                ],
-                [
-                    'source_id' => 5,
-                    'acquisition_channel' => 'CarDekho / CarWale',
-                    'total_leads' => 124,
-                    'won_deals' => 2,
-                    'conversion_rate' => 1.61,
-                    'formatted_conversion' => '1.61%',
-                    'revenue' => 6000000.00,
-                    'formatted_revenue' => '₹0.60 Cr',
-                ],
-            ];
         }
 
         return $sourceAttributions;
