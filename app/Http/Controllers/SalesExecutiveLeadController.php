@@ -125,6 +125,12 @@ class SalesExecutiveLeadController extends Controller
                 'followUps.user',
                 'assignmentHistories.assignedByUser',
                 'latestFollowUp',
+                'insurances.renewalHistories',
+                'deals.insurances.renewalHistories',
+                'deals.payments',
+                'latestDeal.insurances.renewalHistories',
+                'latestDeal.payments',
+                'payments',
             ])
             ->where('id', $id)
             ->where(function ($q) use ($user) {
