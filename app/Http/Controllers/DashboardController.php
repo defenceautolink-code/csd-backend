@@ -29,15 +29,18 @@ class DashboardController extends Controller
         try {
             $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
 
-            if ($request->filled('sales_executive_id') || ($user && in_array(strtolower(str_replace(' ', '_', $user->role ?? '')), ['sales_executive', 'sales_rep', 'sales_consultant']))) {
+            $reqRoleNorm = strtolower(str_replace(' ', '_', (string) $request->get('role', '')));
+            $userRoleNorm = $user ? strtolower(str_replace(' ', '_', $user->role ?? '')) : '';
+
+            if ($request->filled('sales_executive_id') || in_array($userRoleNorm, ['sales_executive', 'sales_rep', 'sales_consultant'])) {
                 return $this->salesExecutiveStats($request);
             }
 
-            if ($request->get('role') === 'Receptionist' || ($user && in_array(strtolower(str_replace(' ', '_', $user->role ?? '')), ['receptionist']))) {
+            if (in_array($reqRoleNorm, ['receptionist', 'backoffice']) || in_array($userRoleNorm, ['receptionist', 'backoffice'])) {
                 return $this->receptionistStats($request);
             }
 
-            if ($request->get('role') === 'Accountant' || ($user && in_array(strtolower(str_replace(' ', '_', $user->role ?? '')), ['accountant', 'accounts']))) {
+            if ($request->get('role') === 'Accountant' || in_array($userRoleNorm, ['accountant', 'accounts'])) {
                 return $this->accountantStats($request);
             }
 
@@ -140,6 +143,11 @@ class DashboardController extends Controller
             // 4) Total Lost
             $totalLost = Lead::where(function ($q) {
                 $q->where('status_name', 'like', '%Lost%');
+            })->count();
+
+            // 5) Total Drop
+            $totalDrop = Lead::where(function ($q) {
+                $q->where('status_name', 'like', '%Drop%');
             })->count();
 
             // Additional supporting metrics
@@ -275,6 +283,7 @@ class DashboardController extends Controller
                         'total_quotation' => $totalQuotation,
                         'total_deal_booking' => $totalDealBooking,
                         'total_lost' => $totalLost,
+                        'total_drop' => $totalDrop,
 
                         // Additional metric references
                         'active_quotes' => $activeQuotes,
@@ -482,6 +491,11 @@ class DashboardController extends Controller
                 $q->where('status_name', 'like', '%Lost%');
             })->count();
 
+            // Total Drop
+            $totalDrop = (clone $leadQuery)->where(function ($q) {
+                $q->where('status_name', 'like', '%Drop%');
+            })->count();
+
             // --- TODAY'S FOLLOW-UPS ---
             $today = Carbon::today()->toDateString();
             $todayFollowUpsRaw = (clone $followUpQuery)
@@ -627,6 +641,7 @@ class DashboardController extends Controller
                         'total_quotation' => $totalQuotation,
                         'total_deal_booking' => $totalDealBooking,
                         'total_lost' => $totalLost,
+                        'total_drop' => $totalDrop,
                     ],
                     'pipeline' => [
                         'interested' => $countInterested,
@@ -652,7 +667,7 @@ class DashboardController extends Controller
     }
 
     /**
-     * Get aggregate live statistics and metrics for Receptionist Dashboard
+     * Get aggregate live statistics and metrics for Backoffice (formerly Receptionist) Dashboard
      */
     public function receptionistStats(Request $request)
     {
@@ -729,6 +744,11 @@ class DashboardController extends Controller
                 $q->where('status_name', 'like', '%Lost%');
             })->count();
 
+            // 5) Total Drop
+            $totalDrop = Lead::where(function ($q) {
+                $q->where('status_name', 'like', '%Drop%');
+            })->count();
+
             // 2. Unassigned Leads (Leads created but not yet assigned to any Sales Executive)
             $unassignedLeads = Lead::where(function ($q) {
                 $q->whereNull('assigned_to')
@@ -787,9 +807,12 @@ class DashboardController extends Controller
                     } elseif (str_contains($stLower, 'follow') || str_contains($stLower, 'progress')) {
                         $badgeBg = '#FEF3C7';
                         $badgeColor = '#D97706';
-                    } elseif (str_contains($stLower, 'deal') || str_contains($stLower, 'won')) {
+                    } elseif (str_contains($stLower, 'deal') || str_contains($stLower, 'booking') || str_contains($stLower, 'won')) {
                         $badgeBg = '#DCFCE7';
                         $badgeColor = '#16A34A';
+                    } elseif (str_contains($stLower, 'drop')) {
+                        $badgeBg = '#FFF7ED';
+                        $badgeColor = '#C2410C';
                     } elseif (str_contains($stLower, 'lost')) {
                         $badgeBg = '#FEE2E2';
                         $badgeColor = '#DC2626';
@@ -866,7 +889,7 @@ class DashboardController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Receptionist dashboard statistics retrieved successfully',
+                'message' => 'Backoffice dashboard statistics retrieved successfully',
                 'data' => [
                     'date_display' => Carbon::now()->format('d M Y'),
                     'kpis' => [
@@ -877,6 +900,7 @@ class DashboardController extends Controller
                         'total_quotation' => $totalQuotation,
                         'total_deal_booking' => $totalDealBooking,
                         'total_lost' => $totalLost,
+                        'total_drop' => $totalDrop,
                     ],
                     'unassigned_leads' => $unassignedLeads,
                     'recent_inquiries' => $recentInquiries,
@@ -888,7 +912,7 @@ class DashboardController extends Controller
             Log::error('DashboardController@receptionistStats error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
             return response()->json([
                 'status' => false,
-                'message' => $e->getMessage() ?: 'An error occurred while fetching receptionist dashboard statistics.',
+                'message' => $e->getMessage() ?: 'An error occurred while fetching backoffice dashboard statistics.',
             ], 500);
         }
     }

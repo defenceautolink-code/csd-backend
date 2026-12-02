@@ -165,6 +165,9 @@ Route::middleware('auth:sanctum')->group(function () {
     // Trigger Birthday & Anniversary Greetings Dispatch
     Route::get('leads/send-greetings-now', [LeadController::class, 'sendGreetingsNow']);
 
+    // Check Duplicate Phone on Lead Creation
+    Route::get('leads/check-phone', [LeadController::class, 'checkPhone']);
+
     // Dedicated Live KPI Stats API for Lead Pipeline Cards
     Route::get('leads/stats', [LeadController::class, 'stats']);
 

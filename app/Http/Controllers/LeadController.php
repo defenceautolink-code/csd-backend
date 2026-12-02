@@ -114,6 +114,7 @@ class LeadController extends Controller
                     ->where('status_name', 'not like', '%Quotation%')
                     ->where('status_name', 'not like', '%Deal%')
                     ->where('status_name', 'not like', '%Booking%')
+                    ->where('status_name', 'not like', '%Drop%')
                     ->where('status_name', 'not like', '%Lost%');
                 } elseif (stripos($statusReq, 'quote') !== false) {
                     $query->where(function ($q) {
@@ -126,6 +127,8 @@ class LeadController extends Controller
                           ->orWhere('status_name', 'like', '%Booking%')
                           ->orWhere('status_name', 'like', '%Won%');
                     });
+                } elseif (stripos($statusReq, 'drop') !== false) {
+                    $query->where('status_name', 'like', '%Drop%');
                 } elseif (stripos($statusReq, 'lost') !== false) {
                     $query->where('status_name', 'like', '%Lost%');
                 } elseif (stripos($statusReq, 'new') !== false) {
@@ -1521,8 +1524,77 @@ class LeadController extends Controller
     }
 
     /**
+     * Check if a mobile number already exists in active leads before creating a duplicate lead.
+     */
+    public function checkPhone(Request $request)
+    {
+        try {
+            $rawPhone = (string) $request->query('phone', '');
+            $digits = preg_replace('/\D+/', '', $rawPhone);
+            $last10 = strlen($digits) > 10 ? substr($digits, -10) : $digits;
+
+            if (strlen($last10) < 10) {
+                return response()->json([
+                    'status' => true,
+                    'exists' => false,
+                    'data' => null,
+                ]);
+            }
+
+            $existing = Lead::with(['brand', 'model', 'variant', 'assignedUser'])
+                ->where(function ($q) {
+                    $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
+                })
+                ->where(function ($q) use ($last10, $rawPhone) {
+                    $q->where('phone', $last10)
+                      ->orWhere('phone', trim($rawPhone))
+                      ->orWhere('phone', 'like', '%' . $last10);
+                })
+                ->latest('id')
+                ->first();
+
+            if (!$existing) {
+                return response()->json([
+                    'status' => true,
+                    'exists' => false,
+                    'data' => null,
+                ]);
+            }
+
+            $modelName = $existing->model?->name ?: ($existing->brand_name ?: ($existing->brand?->name ?: ''));
+            $variantName = $existing->variant?->name ?: ($existing->model_variant ?: '');
+            $assignedToName = $existing->assignedUser?->name ?: ($existing->assigned_user_name ?: 'Unassigned');
+
+            return response()->json([
+                'status' => true,
+                'exists' => true,
+                'data' => [
+                    'id' => $existing->id,
+                    'name' => $existing->name,
+                    'phone' => $existing->phone,
+                    'brand_name' => $existing->brand_name ?: ($existing->brand?->name ?: ''),
+                    'model_name' => $modelName,
+                    'variant_name' => $variantName,
+                    'model_variant' => $existing->model_variant ?: trim($modelName . ' ' . $variantName),
+                    'assigned_to' => $existing->assigned_to,
+                    'assigned_to_name' => $assignedToName,
+                    'status_name' => $existing->status_name ?: 'New',
+                    'created_at' => $existing->created_at ? $existing->created_at->toDateTimeString() : null,
+                ],
+            ]);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('LeadController@checkPhone error: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'exists' => false,
+                'message' => 'Failed to check duplicate phone number.',
+            ], 500);
+        }
+    }
+
+    /**
      * Dedicated KPI Stats API for Lead Pipeline Cards
-     * Excludes converted / 'Deal Won' leads so that pipeline stats reflect active leads only
+     * Excludes converted / 'Booking Done' leads so that pipeline stats reflect active leads only
      */
     public function stats(Request $request)
     {
@@ -1531,11 +1603,12 @@ class LeadController extends Controller
 
             $query = Lead::query();
 
-            // 1. Exclude converted / "Deal Won" leads
+            // 1. Exclude converted / "Booking Done" / "Deal Won" leads
             $query->where(function ($q) {
                 $q->whereNull('status_name')
                   ->orWhere(function ($sq) {
                       $sq->where('status_name', 'not like', '%Deal Won%')
+                         ->where('status_name', 'not like', '%Booking Done%')
                          ->where('status_name', 'not like', '%Won%')
                          ->where('status_name', 'not like', '%Converted%');
                   });

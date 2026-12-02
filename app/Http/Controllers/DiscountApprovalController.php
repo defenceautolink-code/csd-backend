@@ -197,7 +197,7 @@ class DiscountApprovalController extends Controller
             $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
 
             // Authorization: Only Super Admin and Sales Manager can approve or reject
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant', 'receptionist', 'customer'])) {
+            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant', 'receptionist', 'backoffice', 'customer'])) {
                 return response()->json([
                     'status' => false,
                     'message' => 'Unauthorized. Only Sales Manager or Super Admin can approve or reject discount requests.',
@@ -245,7 +245,7 @@ class DiscountApprovalController extends Controller
 
                 if ($deal) {
                     if ($isApprove) {
-                        // Approve Deal -> Apply discount breakdown & confirm Deal Won
+                        // Approve Deal -> Apply discount breakdown & confirm Booking Done
                         $deal->discount_approval_status = 'approved';
                         $deal->cash_discount = (float) ($approval->cash_discount ?? 0);
                         $deal->accessories_discount = (float) ($approval->accessories_discount ?? 0);
@@ -261,14 +261,14 @@ class DiscountApprovalController extends Controller
                             Quotation::where('id', $deal->quotation_id)->update(['status' => 'accepted']);
                         }
 
-                        $dealWonStatus = LeadStatus::firstOrCreate(
-                            ['name' => 'Deal Won'],
+                        $bookingDoneStatus = LeadStatus::firstOrCreate(
+                            ['name' => 'Booking Done'],
                             ['status' => 'Active']
                         );
 
                         $lead->update([
-                            'status_id' => $dealWonStatus->id,
-                            'status_name' => 'Deal Won',
+                            'status_id' => $bookingDoneStatus->id,
+                            'status_name' => 'Booking Done',
                             'discount_approval_status' => 'approved',
                             'approved_discount' => (float) $approval->discount_amount,
                         ]);
@@ -280,9 +280,9 @@ class DiscountApprovalController extends Controller
                             'follow_up_date' => now()->format('Y-m-d'),
                             'follow_up_time' => now()->format('H:i:s'),
                             'type' => 'Deal Converted',
-                            'notes' => "Discount (₹" . number_format((float) $approval->discount_amount, 2) . ") approved by {$actorName}. Deal #{$deal->deal_number} is now Deal Won.",
+                            'notes' => "Discount (₹" . number_format((float) $approval->discount_amount, 2) . ") approved by {$actorName}. Deal #{$deal->deal_number} is now Booking Done.",
                             'next_follow_up_date' => null,
-                            'status' => 'Deal Won / Booking',
+                            'status' => 'Booking Done',
                         ]);
                     } else {
                         // Reject Deal Discount -> Remove discount & restore original price; delivery stage remains Booking Confirmed
@@ -301,14 +301,14 @@ class DiscountApprovalController extends Controller
                             Quotation::where('id', $deal->quotation_id)->update(['status' => 'accepted']);
                         }
 
-                        $dealWonStatus = LeadStatus::firstOrCreate(
-                            ['name' => 'Deal Won'],
+                        $bookingDoneStatus = LeadStatus::firstOrCreate(
+                            ['name' => 'Booking Done'],
                             ['status' => 'Active']
                         );
 
                         $lead->update([
-                            'status_id' => $dealWonStatus->id,
-                            'status_name' => 'Deal Won',
+                            'status_id' => $bookingDoneStatus->id,
+                            'status_name' => 'Booking Done',
                             'discount_approval_status' => 'rejected',
                             'approved_discount' => 0.00,
                         ]);
@@ -322,7 +322,7 @@ class DiscountApprovalController extends Controller
                             'type' => 'Deal Converted',
                             'notes' => "Discount (₹" . number_format((float) $approval->discount_amount, 2) . ") rejected by {$actorName}. Deal #{$deal->deal_number} restored to original price (₹" . number_format((float) $deal->total_amount, 2) . ").",
                             'next_follow_up_date' => null,
-                            'status' => 'Deal Won / Booking',
+                            'status' => 'Booking Done',
                         ]);
                     }
                 } else {
@@ -344,7 +344,7 @@ class DiscountApprovalController extends Controller
             $approval->refresh()->load(['lead', 'deal', 'requestedByUser', 'actionByUser']);
 
             $actionMessage = $isApprove
-                ? ($approval->deal_id ? 'Discount approved! Deal is now confirmed as Deal Won.' : 'Discount request has been approved successfully.')
+                ? ($approval->deal_id ? 'Discount approved! Deal is now confirmed as Booking Done.' : 'Discount request has been approved successfully.')
                 : ($approval->deal_id ? 'Discount rejected. Discount removed and original deal price restored.' : 'Discount request has been rejected.');
 
             return response()->json([

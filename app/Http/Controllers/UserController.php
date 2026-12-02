@@ -31,7 +31,12 @@ class UserController extends Controller
 
             // Filter by role
             if ($request->filled('role')) {
-                $query->where('role', $request->role);
+                $roleVal = trim((string) $request->role);
+                if (in_array(strtolower($roleVal), ['backoffice', 'receptionist'])) {
+                    $query->whereIn('role', ['Backoffice', 'Receptionist', 'backoffice', 'receptionist']);
+                } else {
+                    $query->where('role', $roleVal);
+                }
             }
 
             // Trash / Deleted Records Filter

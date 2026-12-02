@@ -625,11 +625,14 @@ class DealController extends Controller
                         'status' => 'Discount Pending',
                     ]);
                 } else {
-                    // No discount requested -> immediate Deal Won
-                    $dealWonStatus = \App\Models\LeadStatus::where('name', 'Deal Won')->first();
-                    $lead->status_name = 'Deal Won';
-                    if ($dealWonStatus) {
-                        $lead->status_id = $dealWonStatus->id;
+                    // No discount requested -> immediate Booking Done
+                    $bookingDoneStatus = \App\Models\LeadStatus::firstOrCreate(
+                        ['name' => 'Booking Done'],
+                        ['status' => 'Active']
+                    );
+                    $lead->status_name = 'Booking Done';
+                    if ($bookingDoneStatus) {
+                        $lead->status_id = $bookingDoneStatus->id;
                     }
                     $lead->discount_approval_status = 'none';
                     $lead->requested_discount = 0.00;
@@ -645,7 +648,7 @@ class DealController extends Controller
                         'type' => 'Deal Converted',
                         'notes' => "Lead converted into Deal #{$deal->deal_number}. Total Deal Value: " . number_format($netAmount, 2),
                         'next_follow_up_date' => null,
-                        'status' => 'Deal Won / Booking',
+                        'status' => 'Booking Done',
                     ]);
 
                     // If Quotation exists, mark it as accepted
@@ -1020,10 +1023,10 @@ class DealController extends Controller
                     } else {
                         $deal->discount_approval_status = 'none';
                         if ($deal->lead_id && ($lead = Lead::find($deal->lead_id))) {
-                            $dealWonStatus = LeadStatus::firstOrCreate(['name' => 'Deal Won'], ['status' => 'Active']);
+                            $bookingDoneStatus = LeadStatus::firstOrCreate(['name' => 'Booking Done'], ['status' => 'Active']);
                             $lead->update([
-                                'status_id' => $dealWonStatus->id,
-                                'status_name' => 'Deal Won',
+                                'status_id' => $bookingDoneStatus->id,
+                                'status_name' => 'Booking Done',
                                 'discount_approval_status' => 'none',
                                 'requested_discount' => 0.00,
                                 'approved_discount' => 0.00,

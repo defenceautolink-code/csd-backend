@@ -514,8 +514,8 @@ class FollowUpController extends Controller
             $reason = $request->input('reason') ?: $request->input('notes');
 
             $outcomeStr = trim($request->status ?? $request->outcome ?? 'Interested / Call Back');
-            if ($outcomeStr === 'Deal Won / Booking') {
-                $outcomeStr = 'Deal Won';
+            if (in_array($outcomeStr, ['Deal Won', 'Deal Won / Booking', 'Deal & Booking'], true)) {
+                $outcomeStr = 'Booking Done';
             } elseif ($outcomeStr === 'Sent' || stripos($outcomeStr, 'Quotation Sent') !== false || stripos($outcomeStr, 'Quotation Send') !== false) {
                 $outcomeStr = 'Quotation Sent';
             }
@@ -538,7 +538,9 @@ class FollowUpController extends Controller
             // Automatically transition lead status
             if ($lead) {
                 if (stripos($outcomeStr, 'Deal Won') !== false || stripos($outcomeStr, 'Booking') !== false) {
-                    $targetLeadStatus = 'Deal & Booking';
+                    $targetLeadStatus = 'Booking Done';
+                } elseif (stripos($outcomeStr, 'Drop') !== false) {
+                    $targetLeadStatus = 'Drop';
                 } elseif (stripos($outcomeStr, 'Lost') !== false) {
                     $targetLeadStatus = 'Lost';
                 } elseif (stripos($outcomeStr, 'Quotation Sent') !== false || stripos($outcomeStr, 'Quotation Send') !== false) {
@@ -669,7 +671,7 @@ class FollowUpController extends Controller
             if ($request->has('next_follow_up_time')) $updateData['next_follow_up_time'] = $request->next_follow_up_time;
             if ($request->has('status')) {
                 $stVal = trim($request->status);
-                $updateData['status'] = ($stVal === 'Deal Won / Booking') ? 'Deal Won' : $stVal;
+                $updateData['status'] = in_array($stVal, ['Deal Won', 'Deal Won / Booking', 'Deal & Booking'], true) ? 'Booking Done' : $stVal;
             }
 
             $followUp->update($updateData);

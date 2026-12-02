@@ -64,8 +64,8 @@ class CallRecordingController extends Controller
                 $query->whereHas('user', function ($uq) use ($roleFilter) {
                     if ($roleFilter === 'sales_executive') {
                         $uq->whereIn('role', ['Sales Executive', 'sales_executive', 'Sales Rep', 'Sales Consultant']);
-                    } elseif ($roleFilter === 'receptionist') {
-                        $uq->whereIn('role', ['Receptionist', 'receptionist']);
+                    } elseif (in_array($roleFilter, ['backoffice', 'receptionist'])) {
+                        $uq->whereIn('role', ['Backoffice', 'backoffice', 'Receptionist', 'receptionist']);
                     } else {
                         $uq->where('role', 'like', '%' . str_replace('_', ' ', $roleFilter) . '%');
                     }
@@ -304,7 +304,7 @@ class CallRecordingController extends Controller
                 ->where(function ($q) {
                     $q->whereIn('role', [
                         'Sales Executive', 'sales_executive', 'Sales Rep', 'Sales Consultant',
-                        'Receptionist', 'receptionist',
+                        'Backoffice', 'backoffice', 'Receptionist', 'receptionist',
                     ]);
                 });
 
@@ -312,8 +312,8 @@ class CallRecordingController extends Controller
                 $roleFilter = strtolower(str_replace([' ', '-'], '_', trim((string) $request->role)));
                 if ($roleFilter === 'sales_executive') {
                     $staffUsersQuery->whereIn('role', ['Sales Executive', 'sales_executive', 'Sales Rep', 'Sales Consultant']);
-                } elseif ($roleFilter === 'receptionist') {
-                    $staffUsersQuery->whereIn('role', ['Receptionist', 'receptionist']);
+                } elseif (in_array($roleFilter, ['backoffice', 'receptionist'])) {
+                    $staffUsersQuery->whereIn('role', ['Backoffice', 'backoffice', 'Receptionist', 'receptionist']);
                 }
             }
 
