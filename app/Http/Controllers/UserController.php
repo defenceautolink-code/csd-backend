@@ -111,13 +111,22 @@ class UserController extends Controller
         try {
             $request->validate([
                 'name' => 'required|string|max:255',
-                'email' => 'required|email|max:255|unique:users,email',
+                'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->whereNull('deleted_at')],
                 'password' => 'required|string|min:6',
-                'phone' => 'required|string|max:20',
+                'phone' => ['required', 'string', 'regex:/^[0-9]{10}$/'],
                 'role' => ['required', Rule::in(UserRole::values())],
                 'profile_photo' => 'nullable|file|image|max:2048',
                 'status' => 'nullable|string|in:Active,Inactive,active,inactive',
+            ], [
+                'phone.regex' => 'Contact number must be exactly 10 digits.',
             ]);
+
+            // Release email held by any previously soft-deleted user so a fresh user gets a new ID and starts clean
+            $trashedDuplicates = User::onlyTrashed()->where('email', $request->email)->get();
+            foreach ($trashedDuplicates as $trashedUser) {
+                $archivedEmail = substr('deleted_' . $trashedUser->id . '_' . $trashedUser->email, 0, 255);
+                $trashedUser->updateQuietly(['email' => $archivedEmail]);
+            }
 
             // Process Profile Photo upload if provided
             $photoPath = null;
@@ -140,13 +149,13 @@ class UserController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'User created successfully',
+                'message' => 'User created successfully!',
                 'data' => $user,
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -205,10 +214,12 @@ class UserController extends Controller
             $request->validate([
                 'name' => 'sometimes|string|max:255',
                 'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
-                'phone' => 'required|string|max:20',
+                'phone' => ['required', 'string', 'regex:/^[0-9]{10}$/'],
                 'role' => ['sometimes', Rule::in(UserRole::values())],
                 'profile_photo' => 'nullable|file|image|max:2048',
                 'status' => 'nullable|string|in:Active,Inactive,active,inactive',
+            ], [
+                'phone.regex' => 'Contact number must be exactly 10 digits.',
             ]);
 
             // Process Profile Photo
@@ -260,13 +271,13 @@ class UserController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'User updated successfully',
+                'message' => 'User updated successfully!',
                 'data' => $user,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -318,7 +329,7 @@ class UserController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'User deleted successfully',
+                'message' => 'User deleted successfully!',
             ]);
         } catch (\Throwable $e) {
             Log::error('UserController@destroy error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
@@ -344,12 +355,30 @@ class UserController extends Controller
                 ], 404);
             }
 
-            $user->update(['status' => 'Active']);
+            $restoreEmail = $user->email;
+            $prefix = 'deleted_' . $user->id . '_';
+            if (str_starts_with($restoreEmail, $prefix)) {
+                $originalEmail = substr($restoreEmail, strlen($prefix));
+                if (User::where('email', $originalEmail)->exists()) {
+                    return response()->json([
+                        'status' => false,
+                        'message' => 'Cannot restore user because this email is already in use by another account.',
+                    ], 422);
+                }
+                $restoreEmail = $originalEmail;
+            } elseif (User::where('email', $restoreEmail)->where('id', '!=', $user->id)->exists()) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Cannot restore user because this email is already in use by another account.',
+                ], 422);
+            }
+
+            $user->update(['status' => 'Active', 'email' => $restoreEmail]);
             $user->restore();
 
             return response()->json([
                 'status' => true,
-                'message' => 'User account restored successfully',
+                'message' => 'User restored successfully!',
                 'data' => $user,
             ]);
         } catch (\Throwable $e) {
@@ -396,13 +425,13 @@ class UserController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Profile updated successfully',
+                'message' => 'Profile updated successfully!',
                 'data' => $user->fresh(),
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -460,12 +489,12 @@ class UserController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Password changed successfully',
+                'message' => 'Password changed successfully!',
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -551,7 +580,7 @@ class UserController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'User account permanently deleted.',
+                'message' => 'User permanently deleted successfully!',
             ]);
         } catch (\Throwable $e) {
             Log::error('UserController@forceDelete error: ' . $e->getMessage());

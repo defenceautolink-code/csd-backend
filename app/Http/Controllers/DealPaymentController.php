@@ -339,7 +339,7 @@ class DealPaymentController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => "Payment receipt #{$payment->receipt_number} recorded successfully",
+                'message' => 'Payment & invoice recorded successfully!',
                 'data' => [
                     'payment' => $payment,
                     'invoice_no' => $payment->invoice_no,
@@ -359,7 +359,7 @@ class DealPaymentController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -480,7 +480,7 @@ class DealPaymentController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -575,7 +575,7 @@ class DealPaymentController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -613,7 +613,7 @@ class DealPaymentController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => "Payment receipt #{$receiptNumber} deleted successfully",
+                'message' => 'Payment receipt deleted successfully!',
             ]);
         } catch (\Throwable $e) {
             Log::error('DealPaymentController@destroy error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);

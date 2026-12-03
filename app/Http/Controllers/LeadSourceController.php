@@ -92,13 +92,13 @@ class LeadSourceController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Lead source created successfully',
+                'message' => 'Lead source created successfully!',
                 'data' => $leadSource,
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -166,13 +166,13 @@ class LeadSourceController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Lead source updated successfully',
+                'message' => 'Lead source updated successfully!',
                 'data' => $leadSource,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -203,7 +203,7 @@ class LeadSourceController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Lead source deleted successfully',
+                'message' => 'Lead source deleted successfully!',
             ]);
         } catch (\Throwable $e) {
             Log::error('LeadSourceController@destroy error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);

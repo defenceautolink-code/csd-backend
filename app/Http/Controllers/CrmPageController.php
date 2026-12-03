@@ -56,60 +56,68 @@ class CrmPageController extends Controller
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'title' => 'required|string|max:255',
-            'slug' => [
-                'nullable',
-                'string',
-                'max:255',
-                Rule::unique('crm_pages', 'slug')->whereNull('deleted_at'),
-            ],
-            'detail' => 'nullable|string',
-            'status' => 'required|in:active,inactive',
-            'position' => 'required|integer|min:0|max:5',
-            'img' => 'nullable',
-        ]);
+        try {
+            $validated = $request->validate([
+                'title' => 'required|string|max:255',
+                'slug' => [
+                    'nullable',
+                    'string',
+                    'max:255',
+                    Rule::unique('crm_pages', 'slug')->whereNull('deleted_at'),
+                ],
+                'detail' => 'nullable|string',
+                'status' => 'required|in:active,inactive',
+                'position' => 'required|integer|min:0|max:5',
+                'img' => 'nullable',
+            ]);
 
-        $slug = !empty($validated['slug']) ? Str::slug($validated['slug']) : Str::slug($validated['title']);
-        
-        // Permanently clear any previous soft-deleted page with this slug to prevent duplicate key constraint
-        CrmPage::withTrashed()->where('slug', $slug)->forceDelete();
+            $slug = !empty($validated['slug']) ? Str::slug($validated['slug']) : Str::slug($validated['title']);
 
-        $originalSlug = $slug;
-        $count = 1;
-        while (CrmPage::where('slug', $slug)->exists()) {
-            $slug = "{$originalSlug}-{$count}";
-            $count++;
-        }
+            // Permanently clear any previous soft-deleted page with this slug to prevent duplicate key constraint
+            CrmPage::withTrashed()->where('slug', $slug)->forceDelete();
 
-        $imgPath = null;
-        if ($request->hasFile('img')) {
-            $file = $request->file('img');
-            $fileName = time() . '_' . Str::random(8) . '.' . $file->getClientOriginalExtension();
-            $destinationPath = public_path('uploads/crm');
-            if (!File::isDirectory($destinationPath)) {
-                File::makeDirectory($destinationPath, 0755, true, true);
+            $originalSlug = $slug;
+            $count = 1;
+            while (CrmPage::where('slug', $slug)->exists()) {
+                $slug = "{$originalSlug}-{$count}";
+                $count++;
             }
-            $file->move($destinationPath, $fileName);
-            $imgPath = '/uploads/crm/' . $fileName;
-        } elseif ($request->filled('img') && is_string($request->img)) {
-            $imgPath = $request->img;
+
+            $imgPath = null;
+            if ($request->hasFile('img')) {
+                $file = $request->file('img');
+                $fileName = time() . '_' . Str::random(8) . '.' . $file->getClientOriginalExtension();
+                $destinationPath = public_path('uploads/crm');
+                if (!File::isDirectory($destinationPath)) {
+                    File::makeDirectory($destinationPath, 0755, true, true);
+                }
+                $file->move($destinationPath, $fileName);
+                $imgPath = '/uploads/crm/' . $fileName;
+            } elseif ($request->filled('img') && is_string($request->img)) {
+                $imgPath = $request->img;
+            }
+
+            $crmPage = CrmPage::create([
+                'title' => $validated['title'],
+                'slug' => $slug,
+                'detail' => $validated['detail'] ?? '',
+                'status' => $validated['status'],
+                'position' => $validated['position'],
+                'img' => $imgPath,
+            ]);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'CRM page created successfully!',
+                'data' => $crmPage,
+            ], 201);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => false,
+                'message' => $this->firstValidationMessage($e),
+                'errors' => $e->errors(),
+            ], 422);
         }
-
-        $crmPage = CrmPage::create([
-            'title' => $validated['title'],
-            'slug' => $slug,
-            'detail' => $validated['detail'] ?? '',
-            'status' => $validated['status'],
-            'position' => $validated['position'],
-            'img' => $imgPath,
-        ]);
-
-        return response()->json([
-            'status' => true,
-            'message' => 'CRM Page created successfully.',
-            'data' => $crmPage,
-        ], 201);
     }
 
     public function show($id)
@@ -125,50 +133,58 @@ class CrmPageController extends Controller
     {
         $page = CrmPage::findOrFail($id);
 
-        $validated = $request->validate([
-            'title' => 'required|string|max:255',
-            'slug' => [
-                'nullable',
-                'string',
-                'max:255',
-                Rule::unique('crm_pages', 'slug')->ignore($id)->whereNull('deleted_at'),
-            ],
-            'detail' => 'nullable|string',
-            'status' => 'required|in:active,inactive',
-            'position' => 'required|integer|min:0|max:5',
-            'img' => 'nullable',
-        ]);
+        try {
+            $validated = $request->validate([
+                'title' => 'required|string|max:255',
+                'slug' => [
+                    'nullable',
+                    'string',
+                    'max:255',
+                    Rule::unique('crm_pages', 'slug')->ignore($id)->whereNull('deleted_at'),
+                ],
+                'detail' => 'nullable|string',
+                'status' => 'required|in:active,inactive',
+                'position' => 'required|integer|min:0|max:5',
+                'img' => 'nullable',
+            ]);
 
-        $slug = !empty($validated['slug']) ? Str::slug($validated['slug']) : Str::slug($validated['title']);
+            $slug = !empty($validated['slug']) ? Str::slug($validated['slug']) : Str::slug($validated['title']);
 
-        $imgPath = $page->img;
-        if ($request->hasFile('img')) {
-            $file = $request->file('img');
-            $fileName = time() . '_' . Str::random(8) . '.' . $file->getClientOriginalExtension();
-            $destinationPath = public_path('uploads/crm');
-            if (!File::isDirectory($destinationPath)) {
-                File::makeDirectory($destinationPath, 0755, true, true);
+            $imgPath = $page->img;
+            if ($request->hasFile('img')) {
+                $file = $request->file('img');
+                $fileName = time() . '_' . Str::random(8) . '.' . $file->getClientOriginalExtension();
+                $destinationPath = public_path('uploads/crm');
+                if (!File::isDirectory($destinationPath)) {
+                    File::makeDirectory($destinationPath, 0755, true, true);
+                }
+                $file->move($destinationPath, $fileName);
+                $imgPath = '/uploads/crm/' . $fileName;
+            } elseif ($request->filled('img') && is_string($request->img)) {
+                $imgPath = $request->img;
             }
-            $file->move($destinationPath, $fileName);
-            $imgPath = '/uploads/crm/' . $fileName;
-        } elseif ($request->filled('img') && is_string($request->img)) {
-            $imgPath = $request->img;
+
+            $page->update([
+                'title' => $validated['title'],
+                'slug' => $slug,
+                'detail' => $validated['detail'],
+                'status' => $validated['status'],
+                'position' => $validated['position'],
+                'img' => $imgPath,
+            ]);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'CRM page updated successfully!',
+                'data' => $page,
+            ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => false,
+                'message' => $this->firstValidationMessage($e),
+                'errors' => $e->errors(),
+            ], 422);
         }
-
-        $page->update([
-            'title' => $validated['title'],
-            'slug' => $slug,
-            'detail' => $validated['detail'],
-            'status' => $validated['status'],
-            'position' => $validated['position'],
-            'img' => $imgPath,
-        ]);
-
-        return response()->json([
-            'status' => true,
-            'message' => 'CRM Page updated successfully.',
-            'data' => $page,
-        ]);
     }
 
     public function updateWithFile(Request $request, $id)
@@ -184,7 +200,7 @@ class CrmPageController extends Controller
 
         return response()->json([
             'status' => true,
-            'message' => 'Status updated successfully.',
+            'message' => 'CRM page status updated successfully!',
             'status_val' => $page->status,
         ]);
     }
@@ -196,7 +212,7 @@ class CrmPageController extends Controller
 
         return response()->json([
             'status' => true,
-            'message' => 'CRM Page deleted successfully.',
+            'message' => 'CRM page deleted successfully!',
         ]);
     }
 }

@@ -149,13 +149,13 @@ class VehicleVariantController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Vehicle variant created successfully',
+                'message' => 'Vehicle variant created successfully!',
                 'data' => $variant,
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -268,13 +268,13 @@ class VehicleVariantController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Vehicle variant updated successfully',
+                'message' => 'Vehicle variant updated successfully!',
                 'data' => $variant,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -428,13 +428,13 @@ class VehicleVariantController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => count($updatedVariants) . ' variant prices updated successfully',
+                'message' => 'Vehicle price updated successfully!',
                 'data' => $updatedVariants,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -474,7 +474,7 @@ class VehicleVariantController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Vehicle variant deleted successfully',
+                'message' => 'Vehicle variant deleted successfully!',
             ]);
         } catch (\Throwable $e) {
             Log::error('VehicleVariantController@destroy error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);

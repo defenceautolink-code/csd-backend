@@ -141,13 +141,13 @@ class ExpenseController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Expense recorded successfully',
+                'message' => 'Expense recorded successfully!',
                 'data' => $expense,
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -229,13 +229,13 @@ class ExpenseController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Expense updated successfully',
+                'message' => 'Expense updated successfully!',
                 'data' => $expense,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -272,7 +272,7 @@ class ExpenseController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Expense permanently deleted successfully',
+                'message' => 'Expense deleted successfully!',
             ]);
         } catch (\Throwable $e) {
             Log::error('ExpenseController@destroy error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);

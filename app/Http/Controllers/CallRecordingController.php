@@ -727,14 +727,14 @@ class CallRecordingController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => count($created) . ' call recording(s) uploaded successfully.',
+                'message' => 'Call recording uploaded successfully!',
                 'batch_id' => $batchId,
                 'data' => $created,
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -830,7 +830,7 @@ class CallRecordingController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {

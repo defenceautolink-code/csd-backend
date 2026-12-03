@@ -69,10 +69,18 @@
     $clientPhone = $quotation->customer_phone ?? ($quotation->lead?->phone ?? '');
     $grandTotal = number_format($quotation->grand_total, 0);
 
-    $logoDataUri = '';
-    $logoFile = public_path('image/logo.png');
-    if (file_exists($logoFile)) {
-        $logoDataUri = 'data:image/png;base64,' . base64_encode(file_get_contents($logoFile));
+    $markDataUri = '';
+    $markFile = public_path('image/da-mark.png');
+    if (file_exists($markFile)) {
+        $markDataUri = 'data:image/png;base64,' . base64_encode(file_get_contents($markFile));
+    } elseif (file_exists(public_path('image/logo.png'))) {
+        $markDataUri = 'data:image/png;base64,' . base64_encode(file_get_contents(public_path('image/logo.png')));
+    }
+
+    $wordmarkDataUri = '';
+    $wordmarkFile = public_path('image/da-wordmark.png');
+    if (file_exists($wordmarkFile)) {
+        $wordmarkDataUri = 'data:image/png;base64,' . base64_encode(file_get_contents($wordmarkFile));
     }
 
     $executiveName = $quotation->creator->name ?? 'Admin User';
@@ -84,6 +92,10 @@
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>
     <title>Quotation {{ $quotation->quotation_number }}</title>
     <style>
+        @page {
+            size: A4 portrait;
+            margin: 8mm 10mm;
+        }
         * {
             box-sizing: border-box;
             margin: 0;
@@ -91,80 +103,62 @@
             font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
         }
         body {
-            font-size: 11px;
+            font-size: 10px;
             color: #1e293b;
-            padding: 25px 32px;
-            line-height: 1.35;
+            padding: 4px 6px;
+            line-height: 1.28;
         }
         .content-wrap {
             position: relative;
             z-index: 1;
         }
+        .letterhead-top {
+            width: 100%;
+            margin-bottom: 10px;
+            border-bottom: 1.5px solid #475569;
+            padding-bottom: 6px;
+        }
         .header-table {
             width: 100%;
-            margin-bottom: 14px;
-            border-bottom: 2px solid #334155;
-            padding-bottom: 12px;
+            border-collapse: collapse;
         }
         .header-left {
-            width: 35%;
+            width: 36%;
             vertical-align: middle;
-        }
-        .logo-box {
-            display: inline-block;
-            vertical-align: middle;
-            width: 48px;
-            height: 48px;
-            background-color: #1e3a8a;
-            color: #ffffff;
-            font-weight: 800;
-            font-size: 20px;
-            text-align: center;
-            line-height: 48px;
-            border-radius: 6px;
-        }
-        .logo-text {
-            display: inline-block;
-            vertical-align: middle;
-            margin-left: 8px;
-        }
-        .logo-text-navy {
-            font-size: 16px;
-            font-weight: 800;
-            color: #1e3a8a;
-            line-height: 1.1;
-            letter-spacing: 0.5px;
-        }
-        .logo-text-blue {
-            font-size: 16px;
-            font-weight: 800;
-            color: #2563eb;
-            line-height: 1.1;
-            letter-spacing: 0.5px;
+            text-align: left;
         }
         .header-right {
-            width: 65%;
+            width: 64%;
             vertical-align: middle;
-            text-align: center;
+            text-align: right;
         }
-        .dealership-title {
-            font-size: 24px;
+        .letterhead-phone {
+            font-size: 12.5px;
             font-weight: 800;
-            color: #b91c1c;
-            letter-spacing: 1.5px;
-            text-transform: uppercase;
-            margin-bottom: 4px;
-        }
-        .address-box {
-            background-color: #e2e8f0;
-            border-radius: 4px;
-            padding: 5px 12px;
-            font-size: 9.5px;
-            font-weight: bold;
             color: #1e293b;
+            margin-top: 3px;
+            letter-spacing: 0.4px;
+        }
+        .letterhead-office {
+            text-align: center;
+            font-size: 9px;
+            color: #0f172a;
+            margin-top: 5px;
             line-height: 1.35;
-            display: inline-block;
-            width: 90%;
+        }
+        .branches-footer {
+            width: 100%;
+            margin-top: 10px;
+            border-top: 1.5px solid #475569;
+            padding-top: 6px;
+            text-align: center;
+            font-size: 8.5px;
+            line-height: 1.4;
+            color: #0f172a;
+        }
+        .branch-accent {
+            color: #991b1b;
+            font-weight: bold;
         }
 
         .meta-table {
@@ -211,16 +205,16 @@
         .sheet-table {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 18px;
+            margin-bottom: 12px;
             border: 2px solid #334155;
         }
         .sheet-table th {
             background-color: #94a3b8;
             color: #0f172a;
-            font-size: 11px;
+            font-size: 10.5px;
             font-weight: 800;
             text-transform: uppercase;
-            padding: 9px 12px;
+            padding: 7px 10px;
             border: 1px solid #334155;
         }
         .sheet-table th.th-left {
@@ -232,8 +226,8 @@
             text-align: center;
         }
         .sheet-table td {
-            padding: 7px 12px;
-            font-size: 10.5px;
+            padding: 5px 10px;
+            font-size: 10px;
             border: 1px solid #334155;
             vertical-align: middle;
             font-weight: 600;
@@ -248,23 +242,23 @@
         .row-total td {
             background-color: #fef3c7;
             font-weight: 800;
-            font-size: 11.5px;
-            padding: 9px 12px;
+            font-size: 11px;
+            padding: 7px 10px;
         }
         .row-total td.total-label {
             color: #92400e;
         }
         .row-total td.total-val {
             color: #b91c1c;
-            font-size: 13.5px;
+            font-size: 12.5px;
             text-align: center;
         }
 
         .footer-table {
             width: 100%;
-            margin-top: 18px;
+            margin-top: 12px;
             border-top: 1px solid #cbd5e1;
-            padding-top: 10px;
+            padding-top: 8px;
         }
         .footer-left {
             width: 60%;
@@ -300,35 +294,40 @@
     </style>
 </head>
 <body>
-    @if($logoDataUri)
+    @if($markDataUri)
         <img
-            src="{{ $logoDataUri }}"
+            src="{{ $markDataUri }}"
             alt=""
-            style="position: fixed; top: 32%; left: 50%; margin-left: -240px; width: 480px; opacity: 0.16; z-index: 0;"
+            style="position: fixed; top: 42%; left: 50%; margin-left: -230px; width: 460px; opacity: 0.14; z-index: 0;"
         >
     @endif
 
     <div class="content-wrap">
-    <!-- Header Section with Website Logo, Red Heading and Dealership Address -->
-    <table class="header-table">
-        <tr>
-            <td class="header-left">
-                @if($logoDataUri)
-                    <img src="{{ $logoDataUri }}" alt="Defence Autolink Logo" style="height: 110px; width: auto; max-width: 100%;">
-                @else
-                    <div class="logo-text-navy">DEFENCE AUTOLINK</div>
-                @endif
-            </td>
-            <td class="header-right">
-                <div class="dealership-title">DEFENCE AUTOLINK</div>
-                <div class="address-box">
-                    D-601, S G BUSINESS HUB, S G HIGHWAY,
-                    <br>
-                    Ahmedabad, Gujarat - 382470
-                </div>
-            </td>
-        </tr>
-    </table>
+    <!-- Official Letterhead Header (SS 1 Top Format) -->
+    <div class="letterhead-top">
+        <table class="header-table">
+            <tr>
+                <td class="header-left">
+                    @if($markDataUri)
+                        <img src="{{ $markDataUri }}" alt="Defence Autolink Logo" style="height: 68px; width: auto; max-width: 100%;">
+                    @else
+                        <div style="font-size: 16px; font-weight: 800; color: #1e3a8a;">DEFENCE AUTOLINK</div>
+                    @endif
+                </td>
+                <td class="header-right">
+                    @if($wordmarkDataUri)
+                        <img src="{{ $wordmarkDataUri }}" alt="Defence Autolink - CSD Multi Brand Car Dealer" style="height: 64px; width: auto; max-width: 100%;">
+                    @else
+                        <div style="font-size: 18px; font-weight: 800; color: #1e293b;">DEFENCE AUTOLINK</div>
+                    @endif
+                </td>
+            </tr>
+        </table>
+        <div class="letterhead-office">
+            <div><strong>Head Office :</strong> D/601, 6th Floor, SG Business Hub, Nr. Gota Flyover, S. G. Highway, Gota, Ahmedabad-380060.</div>
+            <div><strong>E-mail :</strong> defenceautolink@gmail.com</div>
+        </div>
+    </div>
 
     <!-- Meta Details Row: Client + Mobile (Left), QUOTATION Badge (Center) & Date (Right) -->
     <table class="meta-table">
@@ -446,6 +445,19 @@
             </td>
         </tr>
     </table>
+
+    <!-- Official Letterhead Branches & Social Footer (SS 1 Bottom Format) -->
+    <div class="branches-footer">
+        <div class="branch-accent">: Branches :</div>
+        <div style="font-weight: bold; margin-top: 2px;">
+            Ahmedabad - Gandhinagar - Dhrangadhra - Vadodara - Bhavnagar
+        </div>
+        <div style="margin-top: 3px; font-weight: 600;">
+            Website : <a href="https://www.defenceautolink.com" style="color: #0f172a; text-decoration: none;">www.defenceautolink.com</a>
+            &nbsp;&nbsp;|&nbsp;&nbsp;
+            Instagram : <a href="https://instagram.com/defenceautolink" style="color: #0f172a; text-decoration: none;">defenceautolink</a>
+        </div>
+    </div>
     </div>
 
 </body>

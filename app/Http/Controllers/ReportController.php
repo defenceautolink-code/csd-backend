@@ -44,16 +44,10 @@ class ReportController extends Controller
             $dealQuery = Deal::query();
             $followUpQuery = LeadFollowUp::query();
 
-            // Role Scoping for Sales Executive
+            // Role Scoping for Sales Executive (strict user ID match)
             if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $leadQuery->where(function ($q) use ($user) {
-                    $q->where('assigned_to', $user->id)
-                      ->orWhere('assigned_user_name', 'like', '%' . $user->name . '%');
-                });
-                $dealQuery->where(function ($q) use ($user) {
-                    $q->where('sales_executive_id', $user->id)
-                      ->orWhere('sales_executive_name', 'like', '%' . $user->name . '%');
-                });
+                $leadQuery->where('assigned_to', $user->id);
+                $dealQuery->where('sales_executive_id', $user->id);
                 $followUpQuery->where('user_id', $user->id);
             }
 

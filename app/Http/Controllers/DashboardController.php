@@ -357,52 +357,35 @@ class DashboardController extends Controller
                 $targetUserName = $targetUser ? $targetUser->name : null;
             }
 
-            // 1. Leads Base Query
-            $leadQuery = Lead::where(function ($q) use ($targetUserId, $targetUserName) {
-                $q->where('assigned_to', $targetUserId);
-                if ($targetUserName) {
-                    $q->orWhere('assigned_user_name', 'like', '%' . $targetUserName . '%');
-                }
-            });
+            // 1. Leads Base Query (strict user ID match so recreated users start fresh)
+            $leadQuery = Lead::where('assigned_to', $targetUserId);
 
             // 2. Follow-Up Base Query
             $followUpQuery = LeadFollowUp::where(function ($q) {
                 $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
-            })->where(function ($q) use ($targetUserId, $targetUserName) {
+            })->where(function ($q) use ($targetUserId) {
                 $q->where('user_id', $targetUserId)
-                  ->orWhereHas('lead', function ($lq) use ($targetUserId, $targetUserName) {
+                  ->orWhereHas('lead', function ($lq) use ($targetUserId) {
                       $lq->where('assigned_to', $targetUserId);
-                      if ($targetUserName) {
-                          $lq->orWhere('assigned_user_name', 'like', '%' . $targetUserName . '%');
-                      }
                   });
             });
 
             // 3. Quotation Base Query
-            $quotationQuery = Quotation::where(function ($q) use ($targetUserId, $targetUserName) {
+            $quotationQuery = Quotation::where(function ($q) use ($targetUserId) {
                 $q->where('created_by', $targetUserId)
-                  ->orWhereHas('lead', function ($lq) use ($targetUserId, $targetUserName) {
+                  ->orWhereHas('lead', function ($lq) use ($targetUserId) {
                       $lq->where('assigned_to', $targetUserId);
-                      if ($targetUserName) {
-                          $lq->orWhere('assigned_user_name', 'like', '%' . $targetUserName . '%');
-                      }
                   });
             });
 
             // 4. Deal Base Query
             $dealQuery = Deal::whereNotIn('deal_status', ['cancelled'])
-                ->where(function ($q) use ($targetUserId, $targetUserName) {
+                ->where(function ($q) use ($targetUserId) {
                     $q->where('sales_executive_id', $targetUserId)
-                      ->orWhere('created_by', $targetUserId);
-                    if ($targetUserName) {
-                        $q->orWhere('sales_executive_name', 'like', '%' . $targetUserName . '%');
-                    }
-                    $q->orWhereHas('lead', function ($lq) use ($targetUserId, $targetUserName) {
-                        $lq->where('assigned_to', $targetUserId);
-                        if ($targetUserName) {
-                            $lq->orWhere('assigned_user_name', 'like', '%' . $targetUserName . '%');
-                        }
-                    });
+                      ->orWhere('created_by', $targetUserId)
+                      ->orWhereHas('lead', function ($lq) use ($targetUserId) {
+                          $lq->where('assigned_to', $targetUserId);
+                      });
                 });
 
             // --- 5 CORE KPI METRICS ---

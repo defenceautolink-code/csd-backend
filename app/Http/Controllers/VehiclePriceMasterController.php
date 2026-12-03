@@ -209,7 +209,7 @@ class VehiclePriceMasterController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Vehicle price updated and published successfully',
+                'message' => 'Vehicle price updated successfully!',
                 'data' => [
                     'variant_pricing' => $formData,
                     'estimated_on_road_breakdown' => $onRoadBreakdown,
@@ -232,7 +232,7 @@ class VehiclePriceMasterController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -359,7 +359,7 @@ class VehiclePriceMasterController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {

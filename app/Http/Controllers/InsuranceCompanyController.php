@@ -158,36 +158,42 @@ class InsuranceCompanyController extends Controller
     public function store(Request $request)
     {
         self::ensureTableExists();
-        $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'code' => 'nullable|string|max:100',
-            'contact_person' => 'nullable|string|max:255',
-            'phone' => 'nullable|string|max:20',
-            'email' => 'nullable|email|max:255',
-            'status' => 'nullable|in:active,inactive',
-            'notes' => 'nullable|string',
-        ]);
-
         try {
+            $validated = $request->validate([
+                'name' => 'required|string|max:255',
+                'code' => 'nullable|string|max:100',
+                'contact_person' => 'nullable|string|max:255',
+                'phone' => 'nullable|string|max:20',
+                'email' => 'nullable|email|max:255',
+                'status' => 'nullable|in:active,inactive,Active,Inactive',
+                'notes' => 'nullable|string',
+            ]);
+
             $company = InsuranceCompany::create([
                 'name' => $validated['name'],
                 'code' => $validated['code'] ?? null,
                 'contact_person' => $validated['contact_person'] ?? null,
                 'phone' => $validated['phone'] ?? null,
                 'email' => $validated['email'] ?? null,
-                'status' => $validated['status'] ?? 'active',
+                'status' => isset($validated['status']) ? strtolower($validated['status']) : 'active',
                 'notes' => $validated['notes'] ?? null,
             ]);
 
             return response()->json([
                 'status' => true,
-                'message' => 'Insurance company created successfully',
+                'message' => 'Insurance company created successfully!',
                 'data' => $company,
             ], 201);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => false,
+                'message' => $this->firstValidationMessage($e),
+                'errors' => $e->errors(),
+            ], 422);
         } catch (\Exception $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Failed to create insurance company: ' . $e->getMessage(),
+                'message' => $e->getMessage() ?: 'Failed to create insurance company.',
             ], 500);
         }
     }
@@ -214,27 +220,37 @@ class InsuranceCompanyController extends Controller
             return response()->json(['status' => false, 'message' => 'Not found'], 404);
         }
 
-        $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'code' => 'nullable|string|max:100',
-            'contact_person' => 'nullable|string|max:255',
-            'phone' => 'nullable|string|max:20',
-            'email' => 'nullable|email|max:255',
-            'status' => 'nullable|in:active,inactive',
-            'notes' => 'nullable|string',
-        ]);
-
         try {
+            $validated = $request->validate([
+                'name' => 'required|string|max:255',
+                'code' => 'nullable|string|max:100',
+                'contact_person' => 'nullable|string|max:255',
+                'phone' => 'nullable|string|max:20',
+                'email' => 'nullable|email|max:255',
+                'status' => 'nullable|in:active,inactive,Active,Inactive',
+                'notes' => 'nullable|string',
+            ]);
+
+            if (isset($validated['status'])) {
+                $validated['status'] = strtolower($validated['status']);
+            }
+
             $company->update($validated);
             return response()->json([
                 'status' => true,
-                'message' => 'Insurance company updated successfully',
+                'message' => 'Insurance company updated successfully!',
                 'data' => $company,
             ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => false,
+                'message' => $this->firstValidationMessage($e),
+                'errors' => $e->errors(),
+            ], 422);
         } catch (\Exception $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Failed to update: ' . $e->getMessage(),
+                'message' => $e->getMessage() ?: 'Failed to update insurance company.',
             ], 500);
         }
     }
@@ -253,12 +269,12 @@ class InsuranceCompanyController extends Controller
             $company->delete();
             return response()->json([
                 'status' => true,
-                'message' => 'Insurance company permanently deleted successfully',
+                'message' => 'Insurance company deleted successfully!',
             ]);
         } catch (\Exception $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Failed to delete: ' . $e->getMessage(),
+                'message' => $e->getMessage() ?: 'Failed to delete insurance company.',
             ], 500);
         }
     }

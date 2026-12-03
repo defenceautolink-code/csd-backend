@@ -64,9 +64,19 @@
     $modelDifference = $findVal(['Model Difference']);
     $transportation = $findVal(['Transportation']);
 
-    $displayDate = \Carbon\Carbon::parse($quotation->quotation_date ?? now())->format('d.m.y');
+    $displayDate = \Carbon\Carbon::parse($quotation->quotation_date ?? now())->format('d/m/Y');
     $clientName = strtoupper($quotation->customer_name ?? '');
+    $clientPhone = $quotation->customer_phone ?? ($quotation->lead?->phone ?? '');
     $grandTotal = number_format($quotation->grand_total, 0);
+
+    $markFile = public_path('image/da-mark.png');
+    $hasMark = file_exists($markFile);
+    $wordmarkFile = public_path('image/da-wordmark.png');
+    $hasWordmark = file_exists($wordmarkFile);
+    $watermarkFile = public_path('image/da-mark-watermark.png');
+    $hasWatermark = file_exists($watermarkFile);
+    $logoFile = public_path('image/logo.png');
+    $hasLogo = file_exists($logoFile);
 
     $executiveName = $quotation->creator->name ?? 'Admin User';
     $executivePhone = $quotation->creator->phone ?? '98000 11111';
@@ -385,11 +395,34 @@
 <body>
     <div class="email-wrapper">
         <div class="email-container">
-            <!-- Header with Defence Autolink Branding -->
-            <div class="email-header">
-                <div class="logo-badge">DA &bull; DEFENCE AUTOLINK</div>
-                <h1 class="header-title">DEFENCE AUTOLINK</h1>
-                <p class="header-subtitle">Official Vehicle Quotation & Dealership Price Estimate</p>
+            <!-- Official Letterhead Header (SS 1 Format) -->
+            <div style="background: #ffffff; padding: 20px 24px 12px 24px; border-bottom: 1.5px solid #475569;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 36%; vertical-align: middle; text-align: left;">
+                            @if($hasMark && isset($message))
+                                <img src="{{ $message->embed($markFile) }}" alt="Defence Autolink Logo" style="height: 76px; width: auto; max-width: 100%; display: block;">
+                            @elseif($hasMark)
+                                <img src="{{ asset('image/da-mark.png') }}" alt="Defence Autolink Logo" style="height: 76px; width: auto; max-width: 100%; display: block;">
+                            @elseif($hasLogo && isset($message))
+                                <img src="{{ $message->embed($logoFile) }}" alt="Defence Autolink Logo" style="height: 76px; width: auto; display: block;">
+                            @endif
+                        </td>
+                        <td style="width: 64%; vertical-align: middle; text-align: right;">
+                            @if($hasWordmark && isset($message))
+                                <img src="{{ $message->embed($wordmarkFile) }}" alt="Defence Autolink" style="height: 70px; width: auto; max-width: 100%; display: inline-block;">
+                            @elseif($hasWordmark)
+                                <img src="{{ asset('image/da-wordmark.png') }}" alt="Defence Autolink" style="height: 70px; width: auto; max-width: 100%; display: inline-block;">
+                            @else
+                                <div style="font-size: 18px; font-weight: 800; color: #0f172a;">DEFENCE AUTOLINK</div>
+                            @endif
+                        </td>
+                    </tr>
+                </table>
+                <div style="text-align: center; font-size: 11.5px; color: #0f172a; line-height: 1.45; margin-top: 10px;">
+                    <div><strong>Head Office :</strong> D/601, 6th Floor, SG Business Hub, Nr. Gota Flyover, S. G. Highway, Gota, Ahmedabad-380060.</div>
+                    <div><strong>E-mail :</strong> defenceautolink@gmail.com</div>
+                </div>
             </div>
 
             <!-- Body Content -->
@@ -426,17 +459,30 @@
                     </table>
                 </div>
 
+                @php
+                    $watermarkSrc = $hasWatermark
+                        ? (isset($message) ? $message->embed($watermarkFile) : asset('image/da-mark-watermark.png'))
+                        : '';
+                @endphp
+                <div style="{{ $watermarkSrc ? "background-image: url('{$watermarkSrc}'); background-repeat: no-repeat; background-position: center 55%; background-size: 400px auto;" : '' }}">
                 <!-- Official Defence Autolink Card Layout Table -->
-                <div class="quote-card-container">
+                <div class="quote-card-container" style="background: transparent;">
                     <div class="card-top-bar">
                         <table class="top-table">
                             <tr>
-                                <td class="top-left">DATE : {{ $displayDate }}</td>
-                                <td class="top-badge">
+                                <td class="top-left" style="width: 38%; text-align: left;">
+                                    @if($clientName)
+                                        <div>CLIENT: <span style="color: #2563eb;">{{ $clientName }}</span></div>
+                                    @endif
+                                    @if($clientPhone)
+                                        <div style="font-size: 11px; color: #0f172a; margin-top: 2px;">MOBILE: {{ $clientPhone }}</div>
+                                    @endif
+                                </td>
+                                <td class="top-badge" style="width: 24%;">
                                     <span class="badge-box">QUOTATION</span>
                                 </td>
-                                <td class="top-right">
-                                    CLIENT: <span style="color: #2563eb;">{{ $clientName }}</span>
+                                <td class="top-right" style="width: 38%; text-align: right;">
+                                    DATE : {{ $displayDate }}
                                 </td>
                             </tr>
                         </table>
@@ -498,8 +544,28 @@
                                 <td class="total-title">ON ROAD</td>
                                 <td class="total-amount">₹ {{ $grandTotal }}/-</td>
                             </tr>
+                            <tr>
+                                <td colspan="2" style="background-color: rgba(255, 247, 237, 0.72); color: #b91c1c; font-weight: 800; text-align: center; padding: 8px 12px; font-size: 12px;">
+                                    Price applicable at the time of delivery
+                                </td>
+                            </tr>
                         </tbody>
                     </table>
+                </div>
+
+                <!-- Terms & Conditions -->
+                <div style="background-color: transparent; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 16px; margin-bottom: 20px; font-size: 11.5px; line-height: 1.55; color: #0f172a;">
+                    <div style="font-weight: 800; font-size: 12.5px; margin-bottom: 6px; color: #0f172a;">Terms &amp; Conditions:</div>
+                    <ol style="margin: 0; padding-left: 18px;">
+                        <li>Insurance &amp; Registration charge may change at the time of delivery in case price change of car.</li>
+                        <li>Bank loan Quotation and Availability Certificate only issue after booking of car.</li>
+                        <li>Manufacturer reserves right to change model, colour, cosmetic parts w/o any prior notice.</li>
+                        <li>No interest will be paid on the deposit amount.</li>
+                        <li>Price will be applicable at the time of delivery.</li>
+                        <li>Subject to Ahmedabad Jurisdiction only.</li>
+                        <li style="color: #dc2626; font-weight: 700;">Municipal tax will be extra if applicable in your city.</li>
+                    </ol>
+                </div>
                 </div>
 
                 <!-- Attached PDF Notice Callout -->
@@ -532,16 +598,19 @@
                 </p>
             </div>
 
-            <!-- Footer -->
-            <div class="email-footer">
-                <div class="footer-company">DEFENCE AUTOLINK</div>
-                <div class="footer-address">
-                    D-601, S G Business Hub, S G Highway, Ahmedabad, Gujarat - 382470
+            <!-- Official Branches & Contact Footer (SS 1 Bottom Format) -->
+            <div style="background-color: #ffffff; border-top: 1.5px solid #475569; padding: 14px 20px; text-align: center; font-size: 11px; line-height: 1.5; color: #0f172a;">
+                <div style="font-weight: 800; color: #991b1b; margin-bottom: 2px;">: Branches :</div>
+                <div style="font-weight: 700; color: #0f172a;">
+                    Ahmedabad - Gandhinagar - Dhrangadhra - Vadodara - Bhavnagar
                 </div>
-                <div>Contact: +91 {{ $executivePhone }} &bull; Email: sales@defenceautolink.com</div>
-                <div class="footer-disclaimer">
-                    * Prices prevailing at the time of vehicle delivery will be applicable. Road tax and registration charges as per state RTO norms.<br>
-                    This is an electronically generated official quotation from Defence Autolink.
+                <div style="margin-top: 4px; font-weight: 600; color: #1e293b;">
+                    Website : <a href="https://www.defenceautolink.com" target="_blank" rel="noopener noreferrer" style="color: #2563eb; text-decoration: none;">www.defenceautolink.com</a>
+                    &nbsp;&nbsp;|&nbsp;&nbsp;
+                    Instagram : <a href="https://instagram.com/defenceautolink" target="_blank" rel="noopener noreferrer" style="color: #dc2626; text-decoration: none;">defenceautolink</a>
+                </div>
+                <div style="font-size: 10px; color: #64748b; margin-top: 8px; border-top: 1px solid #e2e8f0; padding-top: 8px;">
+                    Executive: {{ $executiveName }} (+91 {{ $executivePhone }}) &bull; E-mail: defenceautolink@gmail.com
                 </div>
             </div>
         </div>

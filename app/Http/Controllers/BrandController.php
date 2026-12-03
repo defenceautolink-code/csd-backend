@@ -124,13 +124,13 @@ class BrandController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Brand created successfully',
+                'message' => 'Brand created successfully!',
                 'data' => $brand,
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -225,13 +225,13 @@ class BrandController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Brand updated successfully',
+                'message' => 'Brand updated successfully!',
                 'data' => $brand,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -293,7 +293,7 @@ class BrandController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Brand deleted successfully',
+                'message' => 'Brand deleted successfully!',
             ]);
         } catch (\Throwable $e) {
             Log::error('BrandController@destroy error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);

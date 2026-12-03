@@ -69,63 +69,71 @@ class BlogController extends Controller
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'title' => 'required|string|max:255',
-            'slug' => [
-                'nullable',
-                'string',
-                'max:255',
-                Rule::unique('blogs', 'slug')->whereNull('deleted_at'),
-            ],
-            'details' => 'nullable|string',
-            'publish_date' => 'required|date',
-            'status' => 'required|in:active,inactive',
-            'img' => 'nullable',
-        ]);
+        try {
+            $validated = $request->validate([
+                'title' => 'required|string|max:255',
+                'slug' => [
+                    'nullable',
+                    'string',
+                    'max:255',
+                    Rule::unique('blogs', 'slug')->whereNull('deleted_at'),
+                ],
+                'details' => 'nullable|string',
+                'publish_date' => 'required|date',
+                'status' => 'required|in:active,inactive',
+                'img' => 'nullable',
+            ]);
 
-        $slug = !empty($validated['slug']) ? Str::slug($validated['slug']) : Str::slug($validated['title']);
-        
-        // Permanently clear any previous soft-deleted blog with this slug to prevent duplicate key constraint
-        Blog::withTrashed()->where('slug', $slug)->forceDelete();
+            $slug = !empty($validated['slug']) ? Str::slug($validated['slug']) : Str::slug($validated['title']);
 
-        $originalSlug = $slug;
-        $count = 1;
-        while (Blog::where('slug', $slug)->exists()) {
-            $slug = "{$originalSlug}-{$count}";
-            $count++;
-        }
+            // Permanently clear any previous soft-deleted blog with this slug to prevent duplicate key constraint
+            Blog::withTrashed()->where('slug', $slug)->forceDelete();
 
-        $imgPath = null;
-        if ($request->hasFile('img')) {
-            $file = $request->file('img');
-            $fileName = time() . '_' . Str::random(8) . '.' . $file->getClientOriginalExtension();
-            $destinationPath = public_path('uploads/blogs');
-            if (!File::isDirectory($destinationPath)) {
-                File::makeDirectory($destinationPath, 0755, true, true);
+            $originalSlug = $slug;
+            $count = 1;
+            while (Blog::where('slug', $slug)->exists()) {
+                $slug = "{$originalSlug}-{$count}";
+                $count++;
             }
-            $file->move($destinationPath, $fileName);
-            $imgPath = '/uploads/blogs/' . $fileName;
-        } elseif ($request->filled('img') && is_string($request->img)) {
-            $imgPath = $request->img;
+
+            $imgPath = null;
+            if ($request->hasFile('img')) {
+                $file = $request->file('img');
+                $fileName = time() . '_' . Str::random(8) . '.' . $file->getClientOriginalExtension();
+                $destinationPath = public_path('uploads/blogs');
+                if (!File::isDirectory($destinationPath)) {
+                    File::makeDirectory($destinationPath, 0755, true, true);
+                }
+                $file->move($destinationPath, $fileName);
+                $imgPath = '/uploads/blogs/' . $fileName;
+            } elseif ($request->filled('img') && is_string($request->img)) {
+                $imgPath = $request->img;
+            }
+
+            $blog = Blog::create([
+                'title' => $validated['title'],
+                'slug' => $slug,
+                'details' => $validated['details'] ?? '',
+                'publish_date' => $validated['publish_date'],
+                'status' => $validated['status'],
+                'img' => $imgPath,
+                'views' => 0,
+                'likes' => 0,
+                'shares' => 0,
+            ]);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Blog created successfully!',
+                'data' => $blog,
+            ], 201);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => false,
+                'message' => $this->firstValidationMessage($e),
+                'errors' => $e->errors(),
+            ], 422);
         }
-
-        $blog = Blog::create([
-            'title' => $validated['title'],
-            'slug' => $slug,
-            'details' => $validated['details'] ?? '',
-            'publish_date' => $validated['publish_date'],
-            'status' => $validated['status'],
-            'img' => $imgPath,
-            'views' => 0,
-            'likes' => 0,
-            'shares' => 0,
-        ]);
-
-        return response()->json([
-            'status' => true,
-            'message' => 'Blog post created successfully.',
-            'data' => $blog,
-        ], 201);
     }
 
     public function show($id)
@@ -141,50 +149,58 @@ class BlogController extends Controller
     {
         $blog = Blog::findOrFail($id);
 
-        $validated = $request->validate([
-            'title' => 'required|string|max:255',
-            'slug' => [
-                'nullable',
-                'string',
-                'max:255',
-                Rule::unique('blogs', 'slug')->ignore($id)->whereNull('deleted_at'),
-            ],
-            'details' => 'nullable|string',
-            'publish_date' => 'required|date',
-            'status' => 'required|in:active,inactive',
-            'img' => 'nullable',
-        ]);
+        try {
+            $validated = $request->validate([
+                'title' => 'required|string|max:255',
+                'slug' => [
+                    'nullable',
+                    'string',
+                    'max:255',
+                    Rule::unique('blogs', 'slug')->ignore($id)->whereNull('deleted_at'),
+                ],
+                'details' => 'nullable|string',
+                'publish_date' => 'required|date',
+                'status' => 'required|in:active,inactive',
+                'img' => 'nullable',
+            ]);
 
-        $slug = !empty($validated['slug']) ? Str::slug($validated['slug']) : Str::slug($validated['title']);
+            $slug = !empty($validated['slug']) ? Str::slug($validated['slug']) : Str::slug($validated['title']);
 
-        $imgPath = $blog->img;
-        if ($request->hasFile('img')) {
-            $file = $request->file('img');
-            $fileName = time() . '_' . Str::random(8) . '.' . $file->getClientOriginalExtension();
-            $destinationPath = public_path('uploads/blogs');
-            if (!File::isDirectory($destinationPath)) {
-                File::makeDirectory($destinationPath, 0755, true, true);
+            $imgPath = $blog->img;
+            if ($request->hasFile('img')) {
+                $file = $request->file('img');
+                $fileName = time() . '_' . Str::random(8) . '.' . $file->getClientOriginalExtension();
+                $destinationPath = public_path('uploads/blogs');
+                if (!File::isDirectory($destinationPath)) {
+                    File::makeDirectory($destinationPath, 0755, true, true);
+                }
+                $file->move($destinationPath, $fileName);
+                $imgPath = '/uploads/blogs/' . $fileName;
+            } elseif ($request->filled('img') && is_string($request->img)) {
+                $imgPath = $request->img;
             }
-            $file->move($destinationPath, $fileName);
-            $imgPath = '/uploads/blogs/' . $fileName;
-        } elseif ($request->filled('img') && is_string($request->img)) {
-            $imgPath = $request->img;
+
+            $blog->update([
+                'title' => $validated['title'],
+                'slug' => $slug,
+                'details' => $validated['details'],
+                'publish_date' => $validated['publish_date'],
+                'status' => $validated['status'],
+                'img' => $imgPath,
+            ]);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Blog updated successfully!',
+                'data' => $blog,
+            ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => false,
+                'message' => $this->firstValidationMessage($e),
+                'errors' => $e->errors(),
+            ], 422);
         }
-
-        $blog->update([
-            'title' => $validated['title'],
-            'slug' => $slug,
-            'details' => $validated['details'],
-            'publish_date' => $validated['publish_date'],
-            'status' => $validated['status'],
-            'img' => $imgPath,
-        ]);
-
-        return response()->json([
-            'status' => true,
-            'message' => 'Blog updated successfully.',
-            'data' => $blog,
-        ]);
     }
 
     public function updateWithFile(Request $request, $id)
@@ -200,7 +216,7 @@ class BlogController extends Controller
 
         return response()->json([
             'status' => true,
-            'message' => 'Blog status updated successfully.',
+            'message' => 'Blog status updated successfully!',
             'status_val' => $blog->status,
         ]);
     }
@@ -212,7 +228,7 @@ class BlogController extends Controller
 
         return response()->json([
             'status' => true,
-            'message' => 'Blog deleted successfully.',
+            'message' => 'Blog deleted successfully!',
         ]);
     }
 }

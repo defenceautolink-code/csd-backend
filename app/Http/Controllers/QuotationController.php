@@ -35,8 +35,7 @@ class QuotationController extends Controller
 
             // Permission check for Sales Executive
             if ($user && $user->role === 'Sales Executive') {
-                $isAssigned = ($lead->assigned_to == $user->id) ||
-                    (stripos($lead->assigned_user_name ?? '', $user->name) !== false);
+                $isAssigned = ($lead->assigned_to == $user->id);
                 if (!$isAssigned) {
                     return response()->json([
                         'status' => false,
@@ -116,8 +115,7 @@ class QuotationController extends Controller
 
             // Permission check for Sales Executive
             if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $isAssigned = ($lead->assigned_to == $user->id) ||
-                    (stripos($lead->assigned_user_name ?? '', $user->name) !== false);
+                $isAssigned = ($lead->assigned_to == $user->id);
                 if (!$isAssigned) {
                     return response()->json([
                         'status' => false,
@@ -235,18 +233,14 @@ class QuotationController extends Controller
             }
 
 
-            // Scoping for Sales Executive
+            // Scoping for Sales Executive (strict user ID match)
             if ($user && $user->role === 'Sales Executive') {
                 $query->where(function ($q) use ($user) {
                     $q->where('created_by', $user->id)
                       ->orWhereHas('lead', function ($leadQuery) use ($user) {
-                          $leadQuery->withTrashed()->where(function ($sq) use ($user) {
-                              $sq->where('assigned_to', $user->id)
-                                 ->orWhere('assigned_user_name', 'like', '%' . $user->name . '%');
-                          });
+                          $leadQuery->withTrashed()->where('assigned_to', $user->id);
                       });
                 });
-                
             }
 
             // Search Filter
@@ -353,8 +347,7 @@ class QuotationController extends Controller
             if ($user && $user->role === 'Sales Executive' && !empty($validated['lead_id'])) {
                 $lead = Lead::find($validated['lead_id']);
                 if ($lead) {
-                    $isAssigned = ($lead->assigned_to == $user->id) ||
-                        (stripos($lead->assigned_user_name ?? '', $user->name) !== false);
+                    $isAssigned = ($lead->assigned_to == $user->id);
                     if (!$isAssigned) {
                         return response()->json([
                             'status' => false,
@@ -445,13 +438,13 @@ class QuotationController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Quotation created successfully',
+                'message' => 'Quotation saved successfully!',
                 'data' => $quotation,
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -487,7 +480,7 @@ class QuotationController extends Controller
             // Permission check for Sales Executive
             if ($user && $user->role === 'Sales Executive') {
                 $hasAccess = ($quotation->created_by == $user->id) ||
-                    ($quotation->lead && ($quotation->lead->assigned_to == $user->id || stripos($quotation->lead->assigned_user_name ?? '', $user->name) !== false));
+                    ($quotation->lead && $quotation->lead->assigned_to == $user->id);
                 if (!$hasAccess) {
                     return response()->json([
                         'status' => false,
@@ -530,7 +523,7 @@ class QuotationController extends Controller
             // Permission check for Sales Executive
             if ($user && $user->role === 'Sales Executive') {
                 $hasAccess = ($quotation->created_by == $user->id) ||
-                    ($quotation->lead && ($quotation->lead->assigned_to == $user->id || stripos($quotation->lead->assigned_user_name ?? '', $user->name) !== false));
+                    ($quotation->lead && $quotation->lead->assigned_to == $user->id);
                 if (!$hasAccess) {
                     return response()->json([
                         'status' => false,
@@ -601,13 +594,13 @@ class QuotationController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Quotation updated successfully',
+                'message' => 'Quotation updated successfully!',
                 'data' => $quotation,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -639,7 +632,7 @@ class QuotationController extends Controller
             // Permission check for Sales Executive
             if ($user && $user->role === 'Sales Executive') {
                 $hasAccess = ($quotation->created_by == $user->id) ||
-                    ($quotation->lead && ($quotation->lead->assigned_to == $user->id || stripos($quotation->lead->assigned_user_name ?? '', $user->name) !== false));
+                    ($quotation->lead && $quotation->lead->assigned_to == $user->id);
                 if (!$hasAccess) {
                     return response()->json([
                         'status' => false,
@@ -653,7 +646,7 @@ class QuotationController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Quotation deleted successfully',
+                'message' => 'Quotation deleted successfully!',
             ]);
         } catch (\Throwable $e) {
             Log::error('QuotationController@destroy error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
@@ -684,7 +677,7 @@ class QuotationController extends Controller
             // Permission check for Sales Executive
             if ($user && $user->role === 'Sales Executive') {
                 $hasAccess = ($quotation->created_by == $user->id) ||
-                    ($quotation->lead && ($quotation->lead->assigned_to == $user->id || stripos($quotation->lead->assigned_user_name ?? '', $user->name) !== false));
+                    ($quotation->lead && $quotation->lead->assigned_to == $user->id);
                 if (!$hasAccess) {
                     return response()->json([
                         'status' => false,
@@ -754,8 +747,8 @@ class QuotationController extends Controller
             }
 
             $successMsg = $emailSent
-                ? "Quotation #{$quotation->quotation_number} has been successfully emailed to {$recipientEmail}."
-                : "Quotation #{$quotation->quotation_number} status updated to Sent in CRM. (Note: Email delivery via SMTP failed: {$emailWarning})";
+                ? 'Quotation email sent successfully!'
+                : 'Quotation status updated to Sent in CRM, but email delivery failed.';
 
             return response()->json([
                 'status' => true,
@@ -795,7 +788,7 @@ class QuotationController extends Controller
             // Permission check for Sales Executive
             if ($user && $user->role === 'Sales Executive') {
                 $hasAccess = ($quotation->created_by == $user->id) ||
-                    ($quotation->lead && ($quotation->lead->assigned_to == $user->id || stripos($quotation->lead->assigned_user_name ?? '', $user->name) !== false));
+                    ($quotation->lead && $quotation->lead->assigned_to == $user->id);
                 if (!$hasAccess) {
                     return response()->json([
                         'status' => false,

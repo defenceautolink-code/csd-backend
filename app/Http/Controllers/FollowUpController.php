@@ -55,10 +55,7 @@ class FollowUpController extends Controller
                 $query->where(function ($q) use ($user) {
                     $q->where('user_id', $user->id)
                       ->orWhereHas('lead', function ($leadQuery) use ($user) {
-                          $leadQuery->withTrashed()->where(function ($sq) use ($user) {
-                              $sq->where('assigned_to', $user->id)
-                                 ->orWhere('assigned_user_name', 'like', '%' . $user->name . '%');
-                          });
+                          $leadQuery->withTrashed()->where('assigned_to', $user->id);
                       });
                 });
             }
@@ -476,10 +473,7 @@ class FollowUpController extends Controller
 
             // Security check for Sales Executive role
             if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $leadQuery->where(function ($q) use ($user) {
-                    $q->where('assigned_to', $user->id)
-                      ->orWhere('assigned_user_name', 'like', '%' . $user->name . '%');
-                });
+                $leadQuery->where('assigned_to', $user->id);
             }
 
             $lead = $leadQuery->first();
@@ -562,13 +556,13 @@ class FollowUpController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Follow-up logged successfully',
+                'message' => 'Follow-up recorded successfully!',
                 'data' => $followUp,
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -600,7 +594,7 @@ class FollowUpController extends Controller
             // Security check for Sales Executive role
             if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
                 $isOwner = ($followUp->user_id == $user->id) ||
-                           ($followUp->lead && ($followUp->lead->assigned_to == $user->id || stripos($followUp->lead->assigned_user_name, $user->name) !== false));
+                           ($followUp->lead && $followUp->lead->assigned_to == $user->id);
 
                 if (!$isOwner) {
                     return response()->json([
@@ -644,7 +638,7 @@ class FollowUpController extends Controller
             // Security check for Sales Executive role
             if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
                 $isOwner = ($followUp->user_id == $user->id) ||
-                           ($followUp->lead && ($followUp->lead->assigned_to == $user->id || stripos($followUp->lead->assigned_user_name, $user->name) !== false));
+                           ($followUp->lead && $followUp->lead->assigned_to == $user->id);
 
                 if (!$isOwner) {
                     return response()->json([
@@ -705,13 +699,13 @@ class FollowUpController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Follow-up updated successfully',
+                'message' => 'Follow-up updated successfully!',
                 'data' => $followUp,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -756,7 +750,7 @@ class FollowUpController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Follow-up record deleted successfully',
+                'message' => 'Follow-up deleted successfully!',
             ]);
         } catch (\Throwable $e) {
             Log::error('FollowUpController@destroy error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
@@ -799,8 +793,7 @@ class FollowUpController extends Controller
                 $query->where(function ($q) use ($user) {
                     $q->where('user_id', $user->id)
                       ->orWhereHas('lead', function ($leadQuery) use ($user) {
-                          $leadQuery->where('assigned_to', $user->id)
-                                    ->orWhere('assigned_user_name', 'like', '%' . $user->name . '%');
+                          $leadQuery->where('assigned_to', $user->id);
                       });
                 });
             }

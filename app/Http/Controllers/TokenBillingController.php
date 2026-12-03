@@ -191,7 +191,7 @@ class TokenBillingController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -256,7 +256,7 @@ class TokenBillingController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => "Installment invoice {$invoice->invoice_number} generated successfully",
+                'message' => 'Installment invoice generated successfully!',
                 'data' => [
                     'invoice' => $invoice,
                     'updated_token_ledger' => $token->fresh(),
@@ -265,7 +265,7 @@ class TokenBillingController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {

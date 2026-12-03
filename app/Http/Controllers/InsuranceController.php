@@ -376,7 +376,7 @@ class InsuranceController extends Controller
 
             $responseData = [
                 'status' => true,
-                'message' => 'Insurance record created successfully',
+                'message' => 'Insurance record created successfully!',
                 'data' => [
                     'id' => $insurance->id,
                     'deal_id' => $insurance->deal_id ?? $insurance->id,
@@ -413,7 +413,7 @@ class InsuranceController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -453,8 +453,8 @@ class InsuranceController extends Controller
                 'insurance_company' => 'nullable|string|max:150',
                 'policy_number' => 'nullable|string|max:100',
                 'insurance_type' => 'nullable|string|max:50',
-                'policy_start_date' => 'nullable|date',
-                'policy_expiry_date' => 'nullable|date|after_or_equal:policy_start_date',
+                'policy_start_date' => 'sometimes|required|date',
+                'policy_expiry_date' => 'sometimes|required|date|after_or_equal:policy_start_date',
                 'delivery_date' => 'nullable|date',
                 'premium_amount' => 'nullable|numeric|min:0',
                 'idv_amount' => 'nullable|numeric|min:0',
@@ -522,9 +522,15 @@ class InsuranceController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Insurance record updated successfully.',
+                'message' => 'Insurance record updated successfully!',
                 'data' => $insurance,
             ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => false,
+                'message' => $this->firstValidationMessage($e),
+                'errors' => $e->errors(),
+            ], 422);
         } catch (\Throwable $e) {
             Log::error('InsuranceController@update error: ' . $e->getMessage());
             return response()->json([
@@ -574,6 +580,19 @@ class InsuranceController extends Controller
                     'message' => 'Insurance policy record not found.',
                 ], 404);
             }
+
+            $request->validate([
+                'insurance_company' => 'nullable|string|max:150',
+                'policy_number' => 'nullable|string|max:100',
+                'insurance_type' => 'nullable|string|max:50',
+                'policy_start_date' => 'nullable|date',
+                'policy_expiry_date' => 'nullable|date|after_or_equal:policy_start_date',
+                'premium_amount' => 'nullable|numeric|min:0',
+                'reminder_days_before' => 'nullable|integer|min:1',
+                'reminder_date' => 'nullable|date',
+                'vehicle_number' => 'nullable|string|max:100',
+                'notes' => 'nullable|string',
+            ]);
 
             // Read renewed values from modal request if passed
             $company = $request->input('insurance_company', $insurance->insurance_company);
@@ -644,7 +663,7 @@ class InsuranceController extends Controller
 
             $renewResponsePayload = [
                 'status' => true,
-                'message' => "Insurance policy renewed successfully. New Expire Date: {$newExpireDate}, Reminder Date: {$newReminderDate}",
+                'message' => 'Insurance policy renewed successfully!',
                 'data' => [
                     'id' => $insurance->id,
                     'deal_id' => $insurance->deal_id ?? $insurance->id,
@@ -682,7 +701,7 @@ class InsuranceController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {

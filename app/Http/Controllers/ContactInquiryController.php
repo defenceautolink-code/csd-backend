@@ -67,7 +67,7 @@ class ContactInquiryController extends Controller
 
         return response()->json([
             'status' => true,
-            'message' => 'Contact inquiry permanently deleted successfully.',
+            'message' => 'Contact inquiry deleted successfully!',
         ]);
     }
 }

@@ -108,13 +108,13 @@ class VehicleModelController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Vehicle model created successfully',
+                'message' => 'Vehicle model created successfully!',
                 'data' => $model,
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -188,13 +188,13 @@ class VehicleModelController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Vehicle model updated successfully',
+                'message' => 'Vehicle model updated successfully!',
                 'data' => $model,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -243,7 +243,7 @@ class VehicleModelController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Vehicle model deleted successfully',
+                'message' => 'Vehicle model deleted successfully!',
             ]);
         } catch (\Throwable $e) {
             Log::error('VehicleModelController@destroy error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);

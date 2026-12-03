@@ -45,14 +45,12 @@ class DealController extends Controller
                 $query->onlyTrashed();
             }
 
-            // Sales Executive role scoping
+            // Sales Executive role scoping (strict user ID match)
             if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
                 $query->where(function ($q) use ($user) {
                     $q->where('sales_executive_id', $user->id)
-                      ->orWhere('sales_executive_name', 'like', '%' . $user->name . '%')
                       ->orWhereHas('lead', function ($lq) use ($user) {
-                          $lq->where('assigned_to', $user->id)
-                             ->orWhere('assigned_user_name', 'like', '%' . $user->name . '%');
+                          $lq->where('assigned_to', $user->id);
                       });
                 });
             }
@@ -749,8 +747,8 @@ class DealController extends Controller
                 return response()->json([
                     'status' => true,
                     'message' => $requiresDiscountApproval
-                        ? "Deal #{$deal->deal_number} created and discount request sent to Admin & Sales Manager for approval."
-                        : "Lead successfully converted to Deal #{$deal->deal_number}",
+                        ? 'Booking created and discount request sent for approval!'
+                        : 'Lead converted to booking successfully!',
                     'requires_discount_approval' => $requiresDiscountApproval,
                     'data' => $deal,
                 ], 201);
@@ -758,7 +756,7 @@ class DealController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -831,13 +829,13 @@ class DealController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => "Deal #{$deal->deal_number} created successfully",
+                'message' => 'Deal created successfully!',
                 'data' => $deal,
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -1075,7 +1073,7 @@ class DealController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -1114,7 +1112,7 @@ class DealController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => "Deal #{$deal->deal_number} moved to trash successfully",
+                'message' => 'Deal moved to trash successfully!',
             ]);
         } catch (\Throwable $e) {
             Log::error('DealController@destroy error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
@@ -1136,7 +1134,7 @@ class DealController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => "Deal #{$deal->deal_number} restored successfully",
+                'message' => 'Deal restored successfully!',
                 'data' => $deal,
             ]);
         } catch (\Throwable $e) {
@@ -1185,10 +1183,7 @@ class DealController extends Controller
             $paymentQuery = DealPayment::query();
 
             if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $dealQuery->where(function ($q) use ($user) {
-                    $q->where('sales_executive_id', $user->id)
-                      ->orWhere('sales_executive_name', 'like', '%' . $user->name . '%');
-                });
+                $dealQuery->where('sales_executive_id', $user->id);
             }
 
             // Optional date range filtering for stats
@@ -1334,12 +1329,18 @@ class DealController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Insurance policy added to Deal successfully!',
+                'message' => 'Insurance policy added successfully!',
                 'data' => [
                     'deal' => $deal->fresh(['insurances']),
                     'insurance' => $insurance,
                 ],
             ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => false,
+                'message' => $this->firstValidationMessage($e),
+                'errors' => $e->errors(),
+            ], 422);
         } catch (\Throwable $e) {
             Log::error('DealController@addInsurance error: ' . $e->getMessage());
             return response()->json([

@@ -68,8 +68,7 @@ class LeadController extends Controller
             // Sales Executive receives only their assigned leads
             if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
                 $query->where(function ($q) use ($user) {
-                    $q->where('assigned_to', $user->id)
-                      ->orWhere('assigned_user_name', 'like', '%' . $user->name . '%');
+                    $q->where('assigned_to', $user->id);
                 });
             }
 
@@ -441,13 +440,13 @@ class LeadController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Customer lead created successfully',
+                'message' => 'Lead created successfully!',
                 'data' => $lead,
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -495,7 +494,7 @@ class LeadController extends Controller
 
             // Scope check for Sales Executive
             if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $isOwner = ($lead->assigned_to == $user->id) || (!empty($lead->assigned_user_name) && stripos($lead->assigned_user_name, $user->name) !== false);
+                $isOwner = ($lead->assigned_to == $user->id);
                 if (!$isOwner) {
                     return response()->json([
                         'status' => false,
@@ -536,7 +535,7 @@ class LeadController extends Controller
 
             // Scope check for Sales Executive
             if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $isOwner = ($lead->assigned_to == $user->id) || (!empty($lead->assigned_user_name) && stripos($lead->assigned_user_name, $user->name) !== false);
+                $isOwner = ($lead->assigned_to == $user->id);
                 if (!$isOwner) {
                     return response()->json([
                         'status' => false,
@@ -585,8 +584,11 @@ class LeadController extends Controller
                 $sourceName = $source ? $source->title : $sourceName;
             }
 
-            // Auto-fill status name
-            $statusName = $request->input('status_name', $request->input('status', $lead->status_name ?: 'New'));
+            // Auto-fill status name (never allow null into NOT NULL status_name column)
+            $statusNameInput = $request->input('status_name', $request->input('status'));
+            $statusName = (is_string($statusNameInput) && trim($statusNameInput) !== '')
+                ? trim($statusNameInput)
+                : ($lead->status_name ?: 'New');
             if ($request->filled('status_id') && is_numeric($request->status_id)) {
                 $status = LeadStatus::find($request->status_id);
                 $statusName = $status ? $status->name : $statusName;
@@ -623,7 +625,7 @@ class LeadController extends Controller
             if ($request->has('brand_id')) $updateData['brand_id'] = $request->brand_id;
             if ($request->has('model_id')) $updateData['model_id'] = $request->filled('model_id') ? $request->model_id : null;
             if ($request->has('variant_id')) $updateData['variant_id'] = $request->filled('variant_id') ? $request->variant_id : null;
-            if ($request->has('model_variant')) $updateData['model_variant'] = $request->model_variant;
+            if ($request->filled('model_variant')) $updateData['model_variant'] = trim((string) $request->model_variant);
             if ($request->has('priority')) $updateData['priority'] = ucfirst(strtolower($request->priority));
             self::ensureBudgetColumn();
             $hasBudget = \Illuminate\Support\Facades\Schema::hasColumn('leads', 'budget');
@@ -657,13 +659,13 @@ class LeadController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Customer lead updated successfully',
+                'message' => 'Lead updated successfully!',
                 'data' => $lead,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -693,7 +695,7 @@ class LeadController extends Controller
 
             // Scope check for Sales Executive
             if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $isOwner = ($lead->assigned_to == $user->id) || (!empty($lead->assigned_user_name) && stripos($lead->assigned_user_name, $user->name) !== false);
+                $isOwner = ($lead->assigned_to == $user->id);
                 if (!$isOwner) {
                     return response()->json([
                         'status' => false,
@@ -763,7 +765,7 @@ class LeadController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Customer lead and associated follow-ups & quotations deleted successfully',
+                'message' => 'Lead deleted successfully!',
             ]);
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::error('LeadController@destroy error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
@@ -918,13 +920,13 @@ class LeadController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => "Successfully deleted {$count} selected leads.",
+                'message' => 'Leads deleted successfully!',
                 'deleted_count' => $count,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -976,7 +978,7 @@ class LeadController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -1016,7 +1018,7 @@ class LeadController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -1084,7 +1086,7 @@ class LeadController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -1404,7 +1406,7 @@ class LeadController extends Controller
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -1627,8 +1629,7 @@ class LeadController extends Controller
             // 3. Role-Based Access: Sales Executive receives only their assigned leads
             if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
                 $query->where(function ($q) use ($user) {
-                    $q->where('assigned_to', $user->id)
-                      ->orWhere('assigned_user_name', 'like', '%' . $user->name . '%');
+                    $q->where('assigned_to', $user->id);
                 });
             }
 
@@ -1667,8 +1668,7 @@ class LeadController extends Controller
             $allLeadsQuery = Lead::query();
             if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
                 $allLeadsQuery->where(function ($q) use ($user) {
-                    $q->where('assigned_to', $user->id)
-                      ->orWhere('assigned_user_name', 'like', '%' . $user->name . '%');
+                    $q->where('assigned_to', $user->id);
                 });
             }
             $totalLeads = $allLeadsQuery->count();

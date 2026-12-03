@@ -26,10 +26,7 @@ class SalesExecutiveLeadController extends Controller
                 'assignedUser',
                 'latestFollowUp',
                 'latestAssignment.assignedByUser',
-            ])->where(function ($q) use ($user) {
-                $q->where('assigned_to', $user->id)
-                  ->orWhere('assigned_user_name', 'like', '%' . $user->name . '%');
-            });
+            ])->where('assigned_to', $user->id);
 
             // Search within assigned leads
             if ($request->filled('search')) {
@@ -133,10 +130,7 @@ class SalesExecutiveLeadController extends Controller
                 'payments',
             ])
             ->where('id', $id)
-            ->where(function ($q) use ($user) {
-                $q->where('assigned_to', $user->id)
-                  ->orWhere('assigned_user_name', 'like', '%' . $user->name . '%');
-            })
+            ->where('assigned_to', $user->id)
             ->first();
 
             if (!$lead) {

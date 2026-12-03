@@ -99,13 +99,13 @@ class ExpenseCategoryController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Expense category created successfully',
+                'message' => 'Expense category created successfully!',
                 'data' => $category,
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -181,13 +181,13 @@ class ExpenseCategoryController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Expense category updated successfully',
+                'message' => 'Expense category updated successfully!',
                 'data' => $category,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => false,
-                'message' => 'Validation failed',
+                'message' => $this->firstValidationMessage($e),
                 'errors' => $e->errors(),
             ], 422);
         } catch (\Throwable $e) {
@@ -219,7 +219,7 @@ class ExpenseCategoryController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Expense category status updated to ' . ($category->status ? 'Active' : 'Inactive'),
+                'message' => 'Expense category status updated successfully!',
                 'data' => $category,
             ]);
         } catch (\Throwable $e) {
@@ -260,7 +260,7 @@ class ExpenseCategoryController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Expense category permanently deleted successfully',
+                'message' => 'Expense category deleted successfully!',
             ]);
         } catch (\Illuminate\Database\QueryException $e) {
             Log::warning('ExpenseCategoryController@destroy foreign key constraint: ' . $e->getMessage());
