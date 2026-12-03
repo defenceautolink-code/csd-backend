@@ -64,9 +64,16 @@
     $modelDifference = $findVal(['Model Difference']);
     $transportation = $findVal(['Transportation']);
 
-    $displayDate = \Carbon\Carbon::parse($quotation->quotation_date ?? now())->format('d.m.y');
+    $displayDate = \Carbon\Carbon::parse($quotation->quotation_date ?? now())->format('d/m/Y');
     $clientName = strtoupper($quotation->customer_name ?? '');
+    $clientPhone = $quotation->customer_phone ?? ($quotation->lead?->phone ?? '');
     $grandTotal = number_format($quotation->grand_total, 0);
+
+    $logoDataUri = '';
+    $logoFile = public_path('image/logo.png');
+    if (file_exists($logoFile)) {
+        $logoDataUri = 'data:image/png;base64,' . base64_encode(file_get_contents($logoFile));
+    }
 
     $executiveName = $quotation->creator->name ?? 'Admin User';
     $executivePhone = $quotation->creator->phone ?? '98000 11111';
@@ -86,9 +93,12 @@
         body {
             font-size: 11px;
             color: #1e293b;
-            background: #ffffff;
             padding: 25px 32px;
             line-height: 1.35;
+        }
+        .content-wrap {
+            position: relative;
+            z-index: 1;
         }
         .header-table {
             width: 100%;
@@ -160,17 +170,19 @@
         .meta-table {
             width: 100%;
             margin-top: 10px;
-            margin-bottom: 14px;
+            margin-bottom: 12px;
         }
         .meta-left {
-            width: 33%;
+            width: 38%;
             font-weight: bold;
-            font-size: 11px;
+            font-size: 10.5px;
             color: #0f172a;
             vertical-align: middle;
+            text-align: left;
+            line-height: 1.4;
         }
         .meta-center {
-            width: 34%;
+            width: 24%;
             text-align: center;
             vertical-align: middle;
         }
@@ -179,15 +191,15 @@
             color: #b91c1c;
             font-weight: bold;
             font-size: 12px;
-            padding: 3px 18px;
+            padding: 3px 16px;
             display: inline-block;
             letter-spacing: 1px;
         }
         .meta-right {
-            width: 33%;
+            width: 38%;
             text-align: right;
-            font-size: 11px;
             font-weight: bold;
+            font-size: 11px;
             color: #0f172a;
             vertical-align: middle;
         }
@@ -288,22 +300,24 @@
     </style>
 </head>
 <body>
+    @if($logoDataUri)
+        <img
+            src="{{ $logoDataUri }}"
+            alt=""
+            style="position: fixed; top: 32%; left: 50%; margin-left: -240px; width: 480px; opacity: 0.16; z-index: 0;"
+        >
+    @endif
 
-    <!-- Header Section with DA Logo, Red Heading and Dealership Address -->
+    <div class="content-wrap">
+    <!-- Header Section with Website Logo, Red Heading and Dealership Address -->
     <table class="header-table">
         <tr>
             <td class="header-left">
-                <table style="border-collapse: collapse;">
-                    <tr>
-                        <td style="vertical-align: middle;">
-                            <div class="logo-box">DA</div>
-                        </td>
-                        <td style="vertical-align: middle; padding-left: 8px;">
-                            <div class="logo-text-navy">DEFENCE</div>
-                            <div class="logo-text-blue">AUTOLINK</div>
-                        </td>
-                    </tr>
-                </table>
+                @if($logoDataUri)
+                    <img src="{{ $logoDataUri }}" alt="Defence Autolink Logo" style="height: 110px; width: auto; max-width: 100%;">
+                @else
+                    <div class="logo-text-navy">DEFENCE AUTOLINK</div>
+                @endif
             </td>
             <td class="header-right">
                 <div class="dealership-title">DEFENCE AUTOLINK</div>
@@ -316,19 +330,22 @@
         </tr>
     </table>
 
-    <!-- Meta Details Row: Date, QUOTATION Badge, Client Name -->
+    <!-- Meta Details Row: Client + Mobile (Left), QUOTATION Badge (Center) & Date (Right) -->
     <table class="meta-table">
         <tr>
             <td class="meta-left">
-                DATE : {{ $displayDate }}
+                @if($clientName)
+                    <div>CLIENT: <span class="client-name">{{ $clientName }}</span></div>
+                @endif
+                @if($clientPhone)
+                    <div style="font-size: 10px; color: #0f172a; margin-top: 2px;">MOBILE: {{ $clientPhone }}</div>
+                @endif
             </td>
             <td class="meta-center">
                 <div class="quote-badge">QUOTATION</div>
             </td>
             <td class="meta-right">
-                @if($clientName)
-                    CLIENT: <span class="client-name">{{ $clientName }}</span>
-                @endif
+                DATE : {{ $displayDate }}
             </td>
         </tr>
     </table>
@@ -394,8 +411,27 @@
                 <td class="total-label">ON ROAD</td>
                 <td class="total-val">₹ {{ $grandTotal }}/-</td>
             </tr>
+            <tr>
+                <td colspan="2" style="background-color: #fff7ed; color: #b91c1c; font-weight: 800; text-align: center; padding: 7px 12px; font-size: 10.5px;">
+                    Price applicable at the time of delivery
+                </td>
+            </tr>
         </tbody>
     </table>
+
+    <!-- Terms & Conditions -->
+    <div style="border: 1px solid #cbd5e1; border-radius: 4px; padding: 8px 12px; margin-bottom: 12px; font-size: 9.5px; line-height: 1.45; color: #0f172a;">
+        <div style="font-weight: bold; font-size: 10px; margin-bottom: 3px;">Terms &amp; Conditions:</div>
+        <ol style="margin: 0; padding-left: 16px;">
+            <li>Insurance &amp; Registration charge may change at the time of delivery in case price change of car.</li>
+            <li>Bank loan Quotation and Availability Certificate only issue after booking of car.</li>
+            <li>Manufacturer reserves right to change model, colour, cosmetic parts w/o any prior notice.</li>
+            <li>No interest will be paid on the deposit amount.</li>
+            <li>Price will be applicable at the time of delivery.</li>
+            <li>Subject to Ahmedabad Jurisdiction only.</li>
+            <li style="color: #dc2626; font-weight: bold;">Municipal tax will be extra if applicable in your city.</li>
+        </ol>
+    </div>
 
     <!-- Footer & Signatures -->
     <table class="footer-table">
@@ -403,7 +439,6 @@
             <td class="footer-left">
                 <strong>Executive:</strong> <span class="exec-highlight">{{ $executiveName }}</span><br>
                 <span>Contact: +91 {{ $executivePhone }}</span>
-                <div class="footer-note">* Prices prevailing at the time of delivery will be applicable. Road tax as per RTO norms.</div>
             </td>
             <td class="footer-right">
                 <div class="sig-title">For DEFENCE AUTOLINK</div>
@@ -411,6 +446,7 @@
             </td>
         </tr>
     </table>
+    </div>
 
 </body>
 </html>

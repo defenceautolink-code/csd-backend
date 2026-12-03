@@ -81,9 +81,10 @@ class DashboardController extends Controller
                   ->orWhere('status', 'like', '%Call Back%');
             })->count();
 
-            // 2) Quotation Requested
+            // 2) Delivered / Quotation Requested
             $countQuotationReq = (clone $pipelineFollowUps)->where(function ($q) {
-                $q->where('status', 'like', '%Quotation%')
+                $q->where('status', 'like', '%Delivered%')
+                  ->orWhere('status', 'like', '%Quotation%')
                   ->orWhere('status', 'like', '%Quote%')
                   ->orWhere('status', 'like', '%Sent%');
             })->count();
@@ -438,7 +439,8 @@ class DashboardController extends Controller
             })->count();
 
             $countQuotationReq = (clone $pipelineFollowUpsScope)->where(function ($q) {
-                $q->where('status', 'like', '%Quotation%')
+                $q->where('status', 'like', '%Delivered%')
+                  ->orWhere('status', 'like', '%Quotation%')
                   ->orWhere('status', 'like', '%Quote%')
                   ->orWhere('status', 'like', '%Sent%');
             })->count();

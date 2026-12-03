@@ -92,6 +92,8 @@ class FollowUpController extends Controller
                               ->orWhere('status', 'like', '%Won%')
                               ->orWhere('status', 'like', '%Booking%')
                               ->orWhere('status', 'Completed');
+                        } elseif (stripos($outcomeVal, 'Delivered') !== false) {
+                            $q->where('status', 'like', '%Delivered%');
                         } elseif (stripos($outcomeVal, 'Quotation Sent') !== false || stripos($outcomeVal, 'Quotation Send') !== false) {
                             $q->where('status', 'like', '%Quotation Sent%')
                               ->orWhere('status', 'like', '%Quotation Send%');
@@ -171,13 +173,11 @@ class FollowUpController extends Controller
                 ];
 
                 foreach ($allLatestItems as $item) {
-                    if ($item->status === 'Quotation Requested' && stripos($item->notes ?? '', 'Quotation Sent') !== false) {
-                        $item->status = 'Quotation Sent';
-                        LeadFollowUp::where('id', $item->id)->update(['status' => 'Quotation Sent']);
-                    }
                     $st = $item->status ?? '';
                     if (stripos($st, 'Deal') !== false || stripos($st, 'Won') !== false || stripos($st, 'Booking') !== false) {
                         $outcomeCounts['deal_won']++;
+                    } elseif (stripos($st, 'Delivered') !== false) {
+                        $outcomeCounts['quotation_requested']++;
                     } elseif (stripos($st, 'Quotation Sent') !== false || stripos($st, 'Quotation Send') !== false) {
                         $outcomeCounts['quotation_sent']++;
                     } elseif (stripos($st, 'Quotation') !== false || stripos($st, 'Quote') !== false) {
@@ -306,6 +306,8 @@ class FollowUpController extends Controller
                                 } elseif (stripos($outcomeVal, 'Quotation Sent') !== false || stripos($outcomeVal, 'Quotation Send') !== false) {
                                     $q->where('status', 'like', '%Quotation Sent%')
                                       ->orWhere('status', 'like', '%Quotation Send%');
+                                } elseif (stripos($outcomeVal, 'Delivered') !== false) {
+                                    $q->where('status', 'like', '%Delivered%');
                                 } elseif (stripos($outcomeVal, 'Quotation') !== false || stripos($outcomeVal, 'Quote') !== false) {
                                     $q->where('status', 'like', '%Quotation Requested%')
                                       ->orWhere('status', 'like', '%Quote%');
@@ -539,6 +541,8 @@ class FollowUpController extends Controller
             if ($lead) {
                 if (stripos($outcomeStr, 'Deal Won') !== false || stripos($outcomeStr, 'Booking') !== false) {
                     $targetLeadStatus = 'Booking Done';
+                } elseif (stripos($outcomeStr, 'Delivered') !== false) {
+                    $targetLeadStatus = 'Delivered';
                 } elseif (stripos($outcomeStr, 'Drop') !== false) {
                     $targetLeadStatus = 'Drop';
                 } elseif (stripos($outcomeStr, 'Lost') !== false) {
@@ -839,13 +843,11 @@ class FollowUpController extends Controller
             ];
 
             foreach ($allLatestItems as $item) {
-                if ($item->status === 'Quotation Requested' && stripos($item->notes ?? '', 'Quotation Sent') !== false) {
-                    $item->status = 'Quotation Sent';
-                    LeadFollowUp::where('id', $item->id)->update(['status' => 'Quotation Sent']);
-                }
                 $st = $item->status ?? '';
                 if (stripos($st, 'Deal') !== false || stripos($st, 'Won') !== false || stripos($st, 'Booking') !== false) {
                     $outcomeCounts['deal_won']++;
+                } elseif (stripos($st, 'Delivered') !== false) {
+                    $outcomeCounts['quotation_requested']++;
                 } elseif (stripos($st, 'Quotation Sent') !== false || stripos($st, 'Quotation Send') !== false) {
                     $outcomeCounts['quotation_sent']++;
                 } elseif (stripos($st, 'Quotation') !== false || stripos($st, 'Quote') !== false) {

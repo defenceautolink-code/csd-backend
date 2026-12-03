@@ -244,11 +244,15 @@ class DiscountApprovalController extends Controller
                 $deal = $approval->deal_id ? Deal::find($approval->deal_id) : null;
 
                 if ($deal) {
+                    $accDisplay = Deal::formatAccessoriesDisplay($approval->accessories_discount ?? '0');
+                    $hasAccText = Deal::hasAccessoriesDiscount($approval->accessories_discount ?? '0');
+                    $accNoteSuffix = $hasAccText ? " (Accessories: {$accDisplay})" : "";
+
                     if ($isApprove) {
                         // Approve Deal -> Apply discount breakdown & confirm Booking Done
                         $deal->discount_approval_status = 'approved';
                         $deal->cash_discount = (float) ($approval->cash_discount ?? 0);
-                        $deal->accessories_discount = (float) ($approval->accessories_discount ?? 0);
+                        $deal->accessories_discount = Deal::normalizeAccessoriesDiscount($approval->accessories_discount ?? '0');
                         $deal->other_discount = (float) ($approval->other_discount ?? 0);
                         $deal->discount_amount = (float) ($approval->discount_amount ?? 0);
                         if (in_array($deal->deal_status, ['discount_pending', 'discount_rejected']) || empty($deal->deal_status)) {
@@ -280,7 +284,7 @@ class DiscountApprovalController extends Controller
                             'follow_up_date' => now()->format('Y-m-d'),
                             'follow_up_time' => now()->format('H:i:s'),
                             'type' => 'Deal Converted',
-                            'notes' => "Discount (₹" . number_format((float) $approval->discount_amount, 2) . ") approved by {$actorName}. Deal #{$deal->deal_number} is now Booking Done.",
+                            'notes' => "Discount (₹" . number_format((float) $approval->discount_amount, 2) . "{$accNoteSuffix}) approved by {$actorName}. Deal #{$deal->deal_number} is now Booking Done.",
                             'next_follow_up_date' => null,
                             'status' => 'Booking Done',
                         ]);
@@ -288,7 +292,7 @@ class DiscountApprovalController extends Controller
                         // Reject Deal Discount -> Remove discount & restore original price; delivery stage remains Booking Confirmed
                         $deal->discount_approval_status = 'rejected';
                         $deal->cash_discount = 0.00;
-                        $deal->accessories_discount = 0.00;
+                        $deal->accessories_discount = '0';
                         $deal->other_discount = 0.00;
                         $deal->discount_amount = 0.00;
                         if (in_array($deal->deal_status, ['discount_pending', 'discount_rejected']) || empty($deal->deal_status)) {
@@ -406,7 +410,7 @@ class DiscountApprovalController extends Controller
             'vehicle_name' => $deal?->model_variant ?? $vehicleName ?? 'N/A',
             'requested_by_name' => $requestedByName,
             'cash_discount' => (float) ($approval->cash_discount ?? 0),
-            'accessories_discount' => (float) ($approval->accessories_discount ?? 0),
+            'accessories_discount' => Deal::normalizeAccessoriesDiscount($approval->accessories_discount ?? '0'),
             'other_discount' => (float) ($approval->other_discount ?? 0),
             'discount_amount' => (float) $approval->discount_amount,
             'proposed_price' => $approval->proposed_price !== null ? (float) $approval->proposed_price : null,

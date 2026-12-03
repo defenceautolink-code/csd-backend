@@ -45,7 +45,8 @@ class CallRecordingController extends Controller
     {
         try {
             $user = $this->resolveAuthUser($request);
-            $isManager = $this->isAdminOrManager($user);
+            $selfMode = $request->boolean('self') || $request->boolean('my_only');
+            $isManager = !$selfMode && $this->isAdminOrManager($user);
 
             $query = CallRecording::with([
                 'user:id,name,email,phone,role',
@@ -64,6 +65,8 @@ class CallRecordingController extends Controller
                 $query->whereHas('user', function ($uq) use ($roleFilter) {
                     if ($roleFilter === 'sales_executive') {
                         $uq->whereIn('role', ['Sales Executive', 'sales_executive', 'Sales Rep', 'Sales Consultant']);
+                    } elseif ($roleFilter === 'sales_manager') {
+                        $uq->whereIn('role', ['Sales Manager', 'sales_manager', 'Manager', 'manager']);
                     } elseif (in_array($roleFilter, ['backoffice', 'receptionist'])) {
                         $uq->whereIn('role', ['Backoffice', 'backoffice', 'Receptionist', 'receptionist']);
                     } else {
@@ -161,7 +164,8 @@ class CallRecordingController extends Controller
     {
         try {
             $user = $this->resolveAuthUser($request);
-            $isManager = $this->isAdminOrManager($user);
+            $selfMode = $request->boolean('self') || $request->boolean('my_only');
+            $isManager = !$selfMode && $this->isAdminOrManager($user);
 
             $singleDate = $request->input('date');
             $fromDate = $request->input('from_date') ?? $request->input('start_date');
@@ -200,7 +204,7 @@ class CallRecordingController extends Controller
                 $applyFollowUpDate($followUpsBase);
 
                 $fuAgg = (clone $followUpsBase)
-                    ->selectRaw('COUNT(*) as total_follow_ups, SUM(CASE WHEN LOWER(COALESCE(type, "")) LIKE "%call%" THEN 1 ELSE 0 END) as call_follow_ups')
+                    ->selectRaw('COUNT(*) as total_follow_ups, SUM(CASE WHEN (LOWER(COALESCE(type, "")) LIKE "%call%" OR LOWER(COALESCE(type, "")) LIKE "%telephonic%") THEN 1 ELSE 0 END) as call_follow_ups')
                     ->first();
 
                 $totalFollowUps = (int) ($fuAgg->total_follow_ups ?? 0);
@@ -216,7 +220,7 @@ class CallRecordingController extends Controller
 
                 // Per-date breakdown across follow-ups & recordings
                 $fuByDate = (clone $followUpsBase)
-                    ->selectRaw('DATE(follow_up_date) as day_date, COUNT(*) as total_follow_ups, SUM(CASE WHEN LOWER(COALESCE(type, "")) LIKE "%call%" THEN 1 ELSE 0 END) as call_follow_ups')
+                    ->selectRaw('DATE(follow_up_date) as day_date, COUNT(*) as total_follow_ups, SUM(CASE WHEN (LOWER(COALESCE(type, "")) LIKE "%call%" OR LOWER(COALESCE(type, "")) LIKE "%telephonic%") THEN 1 ELSE 0 END) as call_follow_ups')
                     ->groupByRaw('DATE(follow_up_date)')
                     ->get()
                     ->keyBy('day_date');
@@ -304,6 +308,7 @@ class CallRecordingController extends Controller
                 ->where(function ($q) {
                     $q->whereIn('role', [
                         'Sales Executive', 'sales_executive', 'Sales Rep', 'Sales Consultant',
+                        'Sales Manager', 'sales_manager', 'Manager', 'manager',
                         'Backoffice', 'backoffice', 'Receptionist', 'receptionist',
                     ]);
                 });
@@ -312,6 +317,8 @@ class CallRecordingController extends Controller
                 $roleFilter = strtolower(str_replace([' ', '-'], '_', trim((string) $request->role)));
                 if ($roleFilter === 'sales_executive') {
                     $staffUsersQuery->whereIn('role', ['Sales Executive', 'sales_executive', 'Sales Rep', 'Sales Consultant']);
+                } elseif ($roleFilter === 'sales_manager') {
+                    $staffUsersQuery->whereIn('role', ['Sales Manager', 'sales_manager', 'Manager', 'manager']);
                 } elseif (in_array($roleFilter, ['backoffice', 'receptionist'])) {
                     $staffUsersQuery->whereIn('role', ['Backoffice', 'backoffice', 'Receptionist', 'receptionist']);
                 }
@@ -349,7 +356,7 @@ class CallRecordingController extends Controller
                     });
                 $applyFollowUpDate($fuQuery);
                 $fuGrouped = $fuQuery
-                    ->selectRaw('user_id, DATE(follow_up_date) as day_date, COUNT(*) as total_follow_ups, SUM(CASE WHEN LOWER(COALESCE(type, "")) LIKE "%call%" THEN 1 ELSE 0 END) as call_follow_ups')
+                    ->selectRaw('user_id, DATE(follow_up_date) as day_date, COUNT(*) as total_follow_ups, SUM(CASE WHEN (LOWER(COALESCE(type, "")) LIKE "%call%" OR LOWER(COALESCE(type, "")) LIKE "%telephonic%") THEN 1 ELSE 0 END) as call_follow_ups')
                     ->groupByRaw('user_id, DATE(follow_up_date)')
                     ->get();
 
@@ -476,7 +483,7 @@ class CallRecordingController extends Controller
                     ->where(function ($q) {
                         $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
                     })
-                    ->selectRaw('user_id, DATE(follow_up_date) as day_date, COUNT(*) as total_follow_ups, SUM(CASE WHEN LOWER(COALESCE(type, "")) LIKE "%call%" THEN 1 ELSE 0 END) as call_follow_ups')
+                    ->selectRaw('user_id, DATE(follow_up_date) as day_date, COUNT(*) as total_follow_ups, SUM(CASE WHEN (LOWER(COALESCE(type, "")) LIKE "%call%" OR LOWER(COALESCE(type, "")) LIKE "%telephonic%") THEN 1 ELSE 0 END) as call_follow_ups')
                     ->groupByRaw('user_id, DATE(follow_up_date)')
                     ->get();
 

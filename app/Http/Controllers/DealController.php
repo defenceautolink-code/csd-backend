@@ -272,7 +272,7 @@ class DealController extends Controller
                 'total_amount' => 'required|numeric|min:0',
                 'discount_amount' => 'nullable|numeric|min:0',
                 'cash_discount' => 'nullable|numeric|min:0',
-                'accessories_discount' => 'nullable|numeric|min:0',
+                'accessories_discount' => 'nullable',
                 'other_discount' => 'nullable|numeric|min:0',
                 'color' => 'nullable|string|max:100',
                 'vin_chassis_number' => 'nullable|string|max:100',
@@ -352,9 +352,13 @@ class DealController extends Controller
 
                 $totalAmount = (float) $validated['total_amount'];
                 $cashDiscount = (float) ($validated['cash_discount'] ?? 0);
-                $accessoriesDiscount = (float) ($validated['accessories_discount'] ?? 0);
+                $accessoriesDiscount = Deal::normalizeAccessoriesDiscount(
+                    $validated['accessories_discount'] ?? $request->input('accessories_discount') ?? '0'
+                );
+                $accNumeric = Deal::accessoriesNumericValue($accessoriesDiscount);
+                $hasAccValue = Deal::hasAccessoriesDiscount($accessoriesDiscount);
                 $otherDiscount = (float) ($validated['other_discount'] ?? 0);
-                $sumThreeDiscounts = round($cashDiscount + $accessoriesDiscount + $otherDiscount, 2);
+                $sumThreeDiscounts = round($cashDiscount + $accNumeric + $otherDiscount, 2);
                 if ($sumThreeDiscounts > 0) {
                     $discountAmount = $sumThreeDiscounts;
                 } else {
@@ -363,7 +367,7 @@ class DealController extends Controller
                         $otherDiscount = $discountAmount;
                     }
                 }
-                $requiresDiscountApproval = $discountAmount > 0;
+                $requiresDiscountApproval = ($discountAmount > 0) || $hasAccValue;
                 $netAmount = max(0.0, $totalAmount - $discountAmount);
 
                 // Resolve Brand ID safely (validate against brands table to prevent 1452 foreign key error)
@@ -586,6 +590,7 @@ class DealController extends Controller
                 }
 
                 if ($requiresDiscountApproval) {
+                    $accDisplay = Deal::formatAccessoriesDisplay($accessoriesDiscount);
                     // Send discount request to Admin & Sales Manager Dashboard; Deal becomes Deal Won only after approval
                     DiscountApproval::create([
                         'lead_id' => $lead->id,
@@ -597,7 +602,7 @@ class DealController extends Controller
                         'accessories_discount' => $accessoriesDiscount,
                         'other_discount' => $otherDiscount,
                         'proposed_price' => $netAmount,
-                        'reason' => "Deal #{$deal->deal_number} Discount Request (Cash: ₹" . number_format($cashDiscount, 0) . ", Accessories: ₹" . number_format($accessoriesDiscount, 0) . ", Other: ₹" . number_format($otherDiscount, 0) . ")",
+                        'reason' => "Deal #{$deal->deal_number} Discount Request (Cash: ₹" . number_format($cashDiscount, 0) . ", Accessories: {$accDisplay}, Other: ₹" . number_format($otherDiscount, 0) . ")",
                         'status' => 'pending',
                     ]);
 
@@ -620,7 +625,7 @@ class DealController extends Controller
                         'follow_up_date' => now()->format('Y-m-d'),
                         'follow_up_time' => now()->format('H:i:s'),
                         'type' => 'Discount Pending',
-                        'notes' => "Deal #{$deal->deal_number} created with discount request (Cash: ₹" . number_format($cashDiscount, 0) . ", Accessories: ₹" . number_format($accessoriesDiscount, 0) . ", Other: ₹" . number_format($otherDiscount, 0) . "). Pending Admin / Sales Manager approval for Deal Won.",
+                        'notes' => "Deal #{$deal->deal_number} created with discount request (Cash: ₹" . number_format($cashDiscount, 0) . ", Accessories: {$accDisplay}, Other: ₹" . number_format($otherDiscount, 0) . "). Pending Admin / Sales Manager approval for Deal Won.",
                         'next_follow_up_date' => null,
                         'status' => 'Discount Pending',
                     ]);
@@ -793,7 +798,7 @@ class DealController extends Controller
                 'total_amount' => 'required|numeric|min:0',
                 'discount_amount' => 'nullable|numeric|min:0',
                 'cash_discount' => 'nullable|numeric|min:0',
-                'accessories_discount' => 'nullable|numeric|min:0',
+                'accessories_discount' => 'nullable',
                 'other_discount' => 'nullable|numeric|min:0',
                 'booking_date' => 'required|date',
                 'expected_delivery_date' => 'nullable|date',
@@ -808,9 +813,13 @@ class DealController extends Controller
             $totalAmount = (float) $validated['total_amount'];
             $discountAmount = (float) ($validated['discount_amount'] ?? 0);
             $netAmount = max(0.0, $totalAmount - $discountAmount);
+            $normalizedAcc = Deal::normalizeAccessoriesDiscount(
+                $validated['accessories_discount'] ?? $request->input('accessories_discount') ?? '0'
+            );
 
             $deal = Deal::create(array_merge($validated, [
                 'deal_number' => Deal::generateDealNumber(),
+                'accessories_discount' => $normalizedAcc,
                 'net_amount' => $netAmount,
                 'total_paid' => 0.0,
                 'balance_due' => $netAmount,
@@ -913,7 +922,7 @@ class DealController extends Controller
                 'total_amount' => 'sometimes|numeric|min:0',
                 'discount_amount' => 'nullable|numeric|min:0',
                 'cash_discount' => 'nullable|numeric|min:0',
-                'accessories_discount' => 'nullable|numeric|min:0',
+                'accessories_discount' => 'nullable',
                 'other_discount' => 'nullable|numeric|min:0',
                 'booking_date' => 'sometimes|date',
                 'expected_delivery_date' => 'nullable|date',
@@ -932,7 +941,7 @@ class DealController extends Controller
 
             $hasDiscountInputs = $request->hasAny(['cash_discount', 'accessories_discount', 'other_discount', 'discount_amount']);
             $prevCash = (float) ($deal->cash_discount ?? 0);
-            $prevAcc = (float) ($deal->accessories_discount ?? 0);
+            $prevAcc = Deal::normalizeAccessoriesDiscount($deal->accessories_discount ?? '0');
             $prevOther = (float) ($deal->other_discount ?? 0);
             $prevTotalDisc = (float) ($deal->discount_amount ?? 0);
 
@@ -948,15 +957,21 @@ class DealController extends Controller
 
                 if ($request->hasAny(['cash_discount', 'accessories_discount', 'other_discount'])) {
                     $cash = (float) ($validated['cash_discount'] ?? $deal->cash_discount ?? 0);
-                    $acc = (float) ($validated['accessories_discount'] ?? $deal->accessories_discount ?? 0);
+                    $acc = $request->has('accessories_discount')
+                        ? Deal::normalizeAccessoriesDiscount($validated['accessories_discount'] ?? $request->input('accessories_discount') ?? '0')
+                        : $prevAcc;
+                    $accNumeric = Deal::accessoriesNumericValue($acc);
                     $other = (float) ($validated['other_discount'] ?? $deal->other_discount ?? 0);
-                    $newDiscount = round($cash + $acc + $other, 2);
+                    $newDiscount = round($cash + $accNumeric + $other, 2);
                 } else {
                     $newDiscount = (float) ($validated['discount_amount'] ?? $deal->discount_amount ?? 0);
                     $cash = $prevCash;
                     $acc = $prevAcc;
-                    $other = $newDiscount > 0 ? max(0.0, $newDiscount - $cash - $acc) : 0.0;
+                    $accNumeric = Deal::accessoriesNumericValue($acc);
+                    $other = $newDiscount > 0 ? max(0.0, $newDiscount - $cash - $accNumeric) : 0.0;
                 }
+
+                $hasAccValue = Deal::hasAccessoriesDiscount($acc);
 
                 if ($newDiscount > $totalAmount) {
                     return response()->json([
@@ -966,7 +981,7 @@ class DealController extends Controller
                 }
 
                 $discountChanged = abs($cash - $prevCash) > 0.001
-                    || abs($acc - $prevAcc) > 0.001
+                    || ($acc !== $prevAcc)
                     || abs($other - $prevOther) > 0.001
                     || abs($newDiscount - $prevTotalDisc) > 0.001;
 
@@ -993,8 +1008,9 @@ class DealController extends Controller
                             'action_by' => $user?->id,
                         ]);
 
-                    if ($newDiscount > 0) {
+                    if ($newDiscount > 0 || $hasAccValue) {
                         $deal->discount_approval_status = 'pending';
+                        $accDisplay = Deal::formatAccessoriesDisplay($acc);
 
                         DiscountApproval::create([
                             'lead_id' => $deal->lead_id,
@@ -1006,7 +1022,7 @@ class DealController extends Controller
                             'accessories_discount' => $acc,
                             'other_discount' => $other,
                             'proposed_price' => $deal->net_amount,
-                            'reason' => "Deal #{$deal->deal_number} Discount Updated (Cash: ₹" . number_format($cash, 0) . ", Accessories: ₹" . number_format($acc, 0) . ", Other: ₹" . number_format($other, 0) . ")",
+                            'reason' => "Deal #{$deal->deal_number} Discount Updated (Cash: ₹" . number_format($cash, 0) . ", Accessories: {$accDisplay}, Other: ₹" . number_format($other, 0) . ")",
                             'status' => 'pending',
                         ]);
 

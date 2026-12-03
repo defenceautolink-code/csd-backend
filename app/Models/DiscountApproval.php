@@ -31,7 +31,7 @@ class DiscountApproval extends Model
     protected $casts = [
         'discount_amount' => 'float',
         'cash_discount' => 'float',
-        'accessories_discount' => 'float',
+        'accessories_discount' => 'string',
         'other_discount' => 'float',
         'proposed_price' => 'float',
         'action_at' => 'datetime',

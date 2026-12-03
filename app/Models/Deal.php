@@ -59,12 +59,60 @@ class Deal extends Model
         'total_amount' => 'float',
         'discount_amount' => 'float',
         'cash_discount' => 'float',
-        'accessories_discount' => 'float',
+        'accessories_discount' => 'string',
         'other_discount' => 'float',
         'net_amount' => 'float',
         'total_paid' => 'float',
         'balance_due' => 'float',
     ];
+
+    /**
+     * Normalize accessories_discount value (accepts digits, text, or combined)
+     */
+    public static function normalizeAccessoriesDiscount($value): string
+    {
+        $raw = trim((string) ($value ?? ''));
+        if ($raw === '' || preg_match('/^0+(\.0+)?$/', $raw)) {
+            return '0';
+        }
+        if (preg_match('/^(\d+)\.00$/', $raw, $m)) {
+            return $m[1];
+        }
+        return mb_substr($raw, 0, 255);
+    }
+
+    /**
+     * Numeric value for Net Payable math when accessories_discount is purely numeric
+     */
+    public static function accessoriesNumericValue($value): float
+    {
+        $norm = self::normalizeAccessoriesDiscount($value);
+        return is_numeric($norm) ? max(0.0, (float) $norm) : 0.0;
+    }
+
+    /**
+     * Whether any non-zero/non-empty accessories discount or part name was entered
+     */
+    public static function hasAccessoriesDiscount($value): bool
+    {
+        $norm = self::normalizeAccessoriesDiscount($value);
+        if ($norm === '' || $norm === '0') {
+            return false;
+        }
+        return !is_numeric($norm) || (float) $norm > 0;
+    }
+
+    /**
+     * Display-friendly string for logs/reasons/dashboard
+     */
+    public static function formatAccessoriesDisplay($value): string
+    {
+        $norm = self::normalizeAccessoriesDiscount($value);
+        if (!self::hasAccessoriesDiscount($norm)) {
+            return '₹0';
+        }
+        return is_numeric($norm) ? '₹' . number_format((float) $norm, 0) : $norm;
+    }
 
     protected $appends = [
         'payment_percentage',
