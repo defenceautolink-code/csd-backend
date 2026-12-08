@@ -17,6 +17,7 @@ use App\Http\Controllers\ExpenseCategoryController;
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\InsuranceController;
 use App\Http\Controllers\InsuranceCompanyController;
+use App\Http\Controllers\KmLogController;
 use App\Http\Controllers\SalesExecutiveLeadController;
 use App\Http\Controllers\QuotationController;
 use App\Http\Controllers\UserController;
@@ -218,6 +219,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::apiResource('expense-categories', ExpenseCategoryController::class);
     Route::get('expenses/stats', [ExpenseController::class, 'stats']);
     Route::apiResource('expenses', ExpenseController::class);
+
+    // Field Sales Executive KM Travel Logs API Routes
+    Route::apiResource('km-logs', KmLogController::class);
 
     // Vehicle Insurance & Renewal Reminders API Routes
     Route::get('insurance-companies/stats', [InsuranceCompanyController::class, 'stats']);

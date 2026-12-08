@@ -51,6 +51,7 @@ class ExpenseController extends Controller
                 $query->where(function ($q) use ($search) {
                     $q->where('title', 'like', "%{$search}%")
                       ->orWhere('description', 'like', "%{$search}%")
+                      ->orWhere('pay_by', 'like', "%{$search}%")
                       ->orWhere('reference_no', 'like', "%{$search}%")
                       ->orWhereHas('category', function ($catQuery) use ($search) {
                           $catQuery->where('name', 'like', "%{$search}%");
@@ -108,6 +109,7 @@ class ExpenseController extends Controller
                 'category_id' => 'required|exists:expense_categories,id',
                 'title' => 'required|string|max:255',
                 'description' => 'nullable|string',
+                'pay_by' => 'nullable|string|max:150',
                 'amount' => 'required|numeric|min:0.01',
                 'payment_method' => 'required|string|max:50',
                 'reference_no' => 'nullable|string|max:100',
@@ -129,6 +131,7 @@ class ExpenseController extends Controller
                 'category_id' => $validated['category_id'],
                 'title' => $validated['title'],
                 'description' => $validated['description'] ?? null,
+                'pay_by' => $request->filled('pay_by') ? trim((string) $validated['pay_by']) : ($user?->name ?? null),
                 'amount' => (float) $validated['amount'],
                 'payment_method' => $validated['payment_method'],
                 'reference_no' => $validated['reference_no'] ?? null,
@@ -211,6 +214,7 @@ class ExpenseController extends Controller
                 'category_id' => 'sometimes|required|exists:expense_categories,id',
                 'title' => 'sometimes|required|string|max:255',
                 'description' => 'nullable|string',
+                'pay_by' => 'nullable|string|max:150',
                 'amount' => 'sometimes|required|numeric|min:0.01',
                 'payment_method' => 'sometimes|required|string|max:50',
                 'reference_no' => 'nullable|string|max:100',
@@ -222,6 +226,10 @@ class ExpenseController extends Controller
                 $file = $request->file('attachment');
                 $filename = 'expense_' . time() . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
                 $validated['attachment'] = $file->storeAs('expenses', $filename, 'public');
+            }
+
+            if (array_key_exists('pay_by', $validated) && $validated['pay_by'] !== null) {
+                $validated['pay_by'] = trim((string) $validated['pay_by']);
             }
 
             $expense->update($validated);

@@ -16,6 +16,7 @@ class Expense extends Model
         'category_id',
         'title',
         'description',
+        'pay_by',
         'amount',
         'payment_method',
         'reference_no',
