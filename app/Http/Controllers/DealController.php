@@ -266,7 +266,7 @@ class DealController extends Controller
 
             $validated = $request->validate([
                 'lead_id' => 'required|exists:leads,id',
-                'quotation_id' => 'nullable|exists:quotations,id',
+                'quotation_id' => 'required|exists:quotations,id',
                 'total_amount' => 'required|numeric|min:0',
                 'discount_amount' => 'nullable|numeric|min:0',
                 'cash_discount' => 'nullable|numeric|min:0',
@@ -345,6 +345,14 @@ class DealController extends Controller
                 'invoice_no' => 'nullable|string|max:100|unique:deal_payments,invoice_no',
             ]);
 
+            $quotationRecord = DB::table('quotations')->where('id', $validated['quotation_id'])->first();
+            if ($quotationRecord && !empty($quotationRecord->lead_id) && (int) $quotationRecord->lead_id !== (int) $validated['lead_id']) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Selected quotation does not belong to this lead.',
+                ], 422);
+            }
+
             return DB::transaction(function () use ($validated, $user, $request) {
                 $lead = Lead::findOrFail($validated['lead_id']);
 
@@ -391,10 +399,7 @@ class DealController extends Controller
                 }
 
                 // Resolve Quotation ID safely
-                $quotationId = $validated['quotation_id'] ?? $request->input('quotation_id') ?? null;
-                if ($quotationId && !DB::table('quotations')->where('id', $quotationId)->exists()) {
-                    $quotationId = null;
-                }
+                $quotationId = $validated['quotation_id'];
 
                 // Resolve Sales Executive ID safely
                 $salesExecId = $validated['sales_executive_id'] ?? $request->input('sales_executive_id') ?? $lead->assigned_to ?? $user?->id;
@@ -778,7 +783,7 @@ class DealController extends Controller
 
             $validated = $request->validate([
                 'lead_id' => 'required|exists:leads,id',
-                'quotation_id' => 'nullable|exists:quotations,id',
+                'quotation_id' => 'required|exists:quotations,id',
                 'customer_name' => 'required|string|max:255',
                 'customer_phone' => 'required|string|max:50',
                 'customer_email' => 'nullable|email|max:255',
@@ -1054,6 +1059,7 @@ class DealController extends Controller
             $deal->recalculateFinancials();
 
             if (isset($validated['deal_status']) && strtolower($validated['deal_status']) === 'cancelled') {
+                $this->deleteLinkedInsurances($deal);
                 ActivityLog::record([
                     'user_id' => $user?->id,
                     'module' => 'Deals',
@@ -1100,6 +1106,7 @@ class DealController extends Controller
                 ], 404);
             }
 
+            $this->deleteLinkedInsurances($deal);
             $deal->delete();
 
             $user = request()->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
@@ -1154,7 +1161,8 @@ class DealController extends Controller
         try {
             $deal = Deal::withTrashed()->findOrFail($id);
             
-            // Delete associated payments
+            // Delete associated payments and insurances
+            $this->deleteLinkedInsurances($deal, true);
             $deal->payments()->delete();
             $deal->forceDelete();
 
@@ -1458,7 +1466,10 @@ class DealController extends Controller
                     ]);
                 }
 
-                // 4. Update any existing Installment Invoices for this deal to 'Cancelled'
+                // 4. Delete any linked Insurance records so cancelled deals are removed from insurance tracking
+                $this->deleteLinkedInsurances($deal);
+
+                // 5. Update any existing Installment Invoices for this deal to 'Cancelled'
                 InstallmentInvoice::where('deal_id', $deal->id)->update([
                     'status' => 'Cancelled',
                 ]);
@@ -1550,6 +1561,23 @@ class DealController extends Controller
                 'status' => false,
                 'message' => $e->getMessage() ?: 'An error occurred while processing refund and cancellation.',
             ], 500);
+        }
+    }
+
+    /**
+     * Delete linked Insurance records when a Deal is cancelled or removed.
+     */
+    private function deleteLinkedInsurances(Deal $deal, bool $force = false): void
+    {
+        $insurances = Insurance::withTrashed()->where('deal_id', $deal->id)->get();
+        foreach ($insurances as $ins) {
+            if ($force) {
+                $ins->renewalHistories()->delete();
+                $ins->forceDelete();
+            } else {
+                $ins->renewalHistories()->delete();
+                $ins->delete();
+            }
         }
     }
 }

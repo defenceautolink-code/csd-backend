@@ -220,7 +220,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('expenses/stats', [ExpenseController::class, 'stats']);
     Route::apiResource('expenses', ExpenseController::class);
 
-    // Field Sales Executive KM Travel Logs API Routes
+    // Field Sales Executive KM Travel Logs & Payment API Routes
+    Route::get('km-logs/summary', [KmLogController::class, 'summary']);
+    Route::get('km-logs/rate', [KmLogController::class, 'getRate']);
+    Route::put('km-logs/rate', [KmLogController::class, 'updateRate']);
+    Route::post('km-logs/pay', [KmLogController::class, 'processPayment']);
     Route::apiResource('km-logs', KmLogController::class);
 
     // Vehicle Insurance & Renewal Reminders API Routes

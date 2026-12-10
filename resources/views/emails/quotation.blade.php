@@ -50,9 +50,32 @@
         return '0';
     };
 
+    $hasItem = function(array $patterns) use ($quotation) {
+        foreach ($patterns as $pattern) {
+            $exists = $quotation->items->contains(function($item) use ($pattern) {
+                return stripos($item->item_name ?? '', $pattern) !== false;
+            });
+            if ($exists) return true;
+        }
+        return false;
+    };
+
     $gjRto = $findVal(['Gujarat RTO', 'Gujarat State RTO', 'GJ RTO']);
     $bhRto = $findVal(['BH RTO', 'BH Series']);
     $crtm = $findVal(['CRTM']);
+    $rtoRows = [];
+    if ($hasItem(['Gujarat RTO', 'Gujarat State RTO', 'GJ RTO'])) {
+        $rtoRows[] = ['label' => 'GUJARAT RTO', 'val' => $gjRto];
+    }
+    if ($hasItem(['BH RTO', 'BH Series'])) {
+        $rtoRows[] = ['label' => 'BH RTO', 'val' => $bhRto];
+    }
+    if ($hasItem(['CRTM'])) {
+        $rtoRows[] = ['label' => 'CRTM', 'val' => $crtm];
+    }
+    if (empty($rtoRows)) {
+        $rtoRows[] = ['label' => 'GUJARAT RTO', 'val' => $gjRto];
+    }
     $insurance = $findVal(['Insurance']);
     $accessories = $findVal(['Accessories']);
     $amc = $findVal(['AMC']);
@@ -500,18 +523,12 @@
                                 <td>CSD PRICE</td>
                                 <td class="col-right" style="font-weight: 700;">{{ $csdPrice }}</td>
                             </tr>
-                            <tr>
-                                <td>GUJARAT RTO</td>
-                                <td class="col-right">{{ $gjRto }}</td>
-                            </tr>
-                            <tr>
-                                <td>BH RTO</td>
-                                <td class="col-right">{{ $bhRto }}</td>
-                            </tr>
-                            <tr>
-                                <td>CRTM</td>
-                                <td class="col-right">{{ $crtm }}</td>
-                            </tr>
+                            @foreach ($rtoRows as $rtoRow)
+                                <tr>
+                                    <td>{{ $rtoRow['label'] }}</td>
+                                    <td class="col-right">{{ $rtoRow['val'] }}</td>
+                                </tr>
+                            @endforeach
                             <tr>
                                 <td>INSURANCE</td>
                                 <td class="col-right">{{ $insurance }}</td>

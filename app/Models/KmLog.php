@@ -17,12 +17,18 @@ class KmLog extends Model
         'user_name',
         'date',
         'km',
+        'rate_per_km',
+        'amount',
+        'payment_status',
+        'km_payment_id',
         'remark',
     ];
 
     protected $casts = [
         'date' => 'date:Y-m-d',
         'km' => 'float',
+        'rate_per_km' => 'float',
+        'amount' => 'float',
     ];
 
     /**
@@ -31,5 +37,13 @@ class KmLog extends Model
     public function user()
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    /**
+     * Relationship: KM log belongs to a settlement payment record
+     */
+    public function payment()
+    {
+        return $this->belongsTo(KmPayment::class, 'km_payment_id');
     }
 }
