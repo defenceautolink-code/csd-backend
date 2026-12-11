@@ -3,14 +3,22 @@
 namespace App\Http\Controllers;
 
 use App\Models\Brand;
+use App\Models\CustomerToken;
 use App\Models\Deal;
+use App\Models\DealPayment;
+use App\Models\DiscountApproval;
+use App\Models\InstallmentInvoice;
+use App\Models\Insurance;
 use App\Models\Lead;
 use App\Models\LeadAssignmentHistory;
+use App\Models\LeadFollowUp;
 use App\Models\LeadSource;
 use App\Models\LeadStatus;
+use App\Models\Quotation;
 use App\Models\User;
 use App\Models\ActivityLog;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class LeadController extends Controller
 {
@@ -291,6 +299,50 @@ class LeadController extends Controller
                 'assigned_user_name' => 'nullable|string|max:100',
             ]);
 
+            // Block creating a lead if the same mobile number or email already exists in Trash
+            $rawPhone = (string) $request->phone;
+            $phoneDigits = preg_replace('/\D+/', '', $rawPhone);
+            $last10Phone = strlen($phoneDigits) > 10 ? substr($phoneDigits, -10) : $phoneDigits;
+
+            if ($last10Phone !== '') {
+                $trashedByPhone = Lead::withTrashed()
+                    ->where(function ($q) {
+                        $q->whereNotNull('deleted_at')->orWhere('record_status', 'deleted');
+                    })
+                    ->where(function ($q) use ($last10Phone, $rawPhone) {
+                        $q->where('phone', $last10Phone)
+                          ->orWhere('phone', trim($rawPhone))
+                          ->orWhere('phone', 'like', '%' . $last10Phone);
+                    })
+                    ->first();
+
+                if ($trashedByPhone) {
+                    return response()->json([
+                        'status' => false,
+                        'in_trash' => true,
+                        'message' => 'This mobile number is already registered in a deleted lead in Trash. Please restore it or permanently delete it from Trash before adding this number again.',
+                    ], 422);
+                }
+            }
+
+            if ($request->filled('email')) {
+                $normalizedEmail = strtolower(trim((string) $request->email));
+                $trashedByEmail = Lead::withTrashed()
+                    ->where(function ($q) {
+                        $q->whereNotNull('deleted_at')->orWhere('record_status', 'deleted');
+                    })
+                    ->whereRaw('LOWER(email) = ?', [$normalizedEmail])
+                    ->first();
+
+                if ($trashedByEmail) {
+                    return response()->json([
+                        'status' => false,
+                        'in_trash' => true,
+                        'message' => 'This email address is already registered in a deleted lead in Trash. Please restore it or permanently delete it from Trash before adding this email again.',
+                    ], 422);
+                }
+            }
+
             // Auto-fill brand
             $brandId = $request->filled('brand_id') && is_numeric($request->brand_id) ? (int) $request->brand_id : null;
             $brandName = $request->brand_name;
@@ -570,6 +622,50 @@ class LeadController extends Controller
                 'assigned_user_name' => 'nullable|string|max:100',
             ]);
 
+            // Block creating a lead if the same mobile number or email already exists in Trash
+            $rawPhone = (string) $request->phone;
+            $phoneDigits = preg_replace('/\D+/', '', $rawPhone);
+            $last10Phone = strlen($phoneDigits) > 10 ? substr($phoneDigits, -10) : $phoneDigits;
+
+            if ($last10Phone !== '') {
+                $trashedByPhone = Lead::withTrashed()
+                    ->where(function ($q) {
+                        $q->whereNotNull('deleted_at')->orWhere('record_status', 'deleted');
+                    })
+                    ->where(function ($q) use ($last10Phone, $rawPhone) {
+                        $q->where('phone', $last10Phone)
+                          ->orWhere('phone', trim($rawPhone))
+                          ->orWhere('phone', 'like', '%' . $last10Phone);
+                    })
+                    ->first();
+
+                if ($trashedByPhone) {
+                    return response()->json([
+                        'status' => false,
+                        'in_trash' => true,
+                        'message' => 'This mobile number is already registered in a deleted lead in Trash. Please restore it or permanently delete it from Trash before adding this number again.',
+                    ], 422);
+                }
+            }
+
+            if ($request->filled('email')) {
+                $normalizedEmail = strtolower(trim((string) $request->email));
+                $trashedByEmail = Lead::withTrashed()
+                    ->where(function ($q) {
+                        $q->whereNotNull('deleted_at')->orWhere('record_status', 'deleted');
+                    })
+                    ->whereRaw('LOWER(email) = ?', [$normalizedEmail])
+                    ->first();
+
+                if ($trashedByEmail) {
+                    return response()->json([
+                        'status' => false,
+                        'in_trash' => true,
+                        'message' => 'This email address is already registered in a deleted lead in Trash. Please restore it or permanently delete it from Trash before adding this email again.',
+                    ], 422);
+                }
+            }
+
             // Auto-fill brand name if brand_id provided
             $brandName = $request->has('brand_name') ? $request->brand_name : $lead->brand_name;
             if ($request->filled('brand_id')) {
@@ -739,6 +835,134 @@ class LeadController extends Controller
     }
 
     /**
+     * Cascade soft-delete follow-ups, quotations, deals, and insurances when moving a lead to Trash.
+     */
+    private function cascadeSoftDeleteLeadChildren(int $leadId): void
+    {
+        LeadFollowUp::where('lead_id', $leadId)->update(['record_status' => 'deleted']);
+        LeadFollowUp::where('lead_id', $leadId)->delete();
+
+        Quotation::where('lead_id', $leadId)->update(['record_status' => 'deleted']);
+        Quotation::where('lead_id', $leadId)->delete();
+
+        $dealIds = Deal::where('lead_id', $leadId)->pluck('id')->all();
+        if (!empty($dealIds)) {
+            Deal::whereIn('id', $dealIds)->delete();
+        }
+
+        Insurance::where(function ($q) use ($leadId, $dealIds) {
+            $q->where('lead_id', $leadId)
+              ->orWhere('customer_id', $leadId);
+            if (!empty($dealIds)) {
+                $q->orWhereIn('deal_id', $dealIds);
+            }
+        })->delete();
+    }
+
+    /**
+     * Cascade restore follow-ups, quotations, deals, and non-cancelled insurances when restoring a lead.
+     */
+    private function cascadeRestoreLeadChildren(int $leadId): void
+    {
+        LeadFollowUp::withTrashed()->where('lead_id', $leadId)->update(['record_status' => 'active']);
+        LeadFollowUp::withTrashed()->where('lead_id', $leadId)->restore();
+
+        Quotation::withTrashed()->where('lead_id', $leadId)->update(['record_status' => 'active']);
+        Quotation::withTrashed()->where('lead_id', $leadId)->restore();
+
+        Deal::withTrashed()->where('lead_id', $leadId)->restore();
+
+        $nonCancelledDealIds = Deal::where('lead_id', $leadId)
+            ->where(function ($q) {
+                $q->whereNull('deal_status')
+                  ->orWhereRaw("LOWER(deal_status) != 'cancelled'");
+            })
+            ->pluck('id')
+            ->all();
+
+        $cancelledDealIds = Deal::withTrashed()
+            ->where('lead_id', $leadId)
+            ->whereRaw("LOWER(deal_status) = 'cancelled'")
+            ->pluck('id')
+            ->all();
+
+        $insQuery = Insurance::onlyTrashed()->where(function ($q) use ($leadId, $nonCancelledDealIds) {
+            $q->where('lead_id', $leadId)
+              ->orWhere('customer_id', $leadId);
+            if (!empty($nonCancelledDealIds)) {
+                $q->orWhereIn('deal_id', $nonCancelledDealIds);
+            }
+        });
+
+        if (!empty($cancelledDealIds)) {
+            $insQuery->where(function ($q) use ($cancelledDealIds) {
+                $q->whereNull('deal_id')
+                  ->orWhereNotIn('deal_id', $cancelledDealIds);
+            });
+        }
+
+        $insQuery->restore();
+    }
+
+    /**
+     * Permanently delete all child records linked to a lead (insurances, deals, payments, tokens, quotations, follow-ups).
+     */
+    private function cascadeForceDeleteLeadChildren(int $leadId): void
+    {
+        $dealIds = Deal::withTrashed()->where('lead_id', $leadId)->pluck('id')->all();
+        $followUpIds = LeadFollowUp::withTrashed()->where('lead_id', $leadId)->pluck('id')->all();
+
+        $insurances = Insurance::withTrashed()->where(function ($q) use ($leadId, $dealIds) {
+            $q->where('lead_id', $leadId)
+              ->orWhere('customer_id', $leadId);
+            if (!empty($dealIds)) {
+                $q->orWhereIn('deal_id', $dealIds);
+            }
+        })->get();
+
+        foreach ($insurances as $ins) {
+            $ins->renewalHistories()->delete();
+            $ins->forceDelete();
+        }
+
+        InstallmentInvoice::where(function ($q) use ($leadId, $dealIds) {
+            $q->where('lead_id', $leadId);
+            if (!empty($dealIds)) {
+                $q->orWhereIn('deal_id', $dealIds);
+            }
+        })->delete();
+
+        CustomerToken::where(function ($q) use ($leadId, $dealIds) {
+            $q->where('lead_id', $leadId);
+            if (!empty($dealIds)) {
+                $q->orWhereIn('deal_id', $dealIds);
+            }
+        })->delete();
+
+        DealPayment::where(function ($q) use ($leadId, $dealIds) {
+            $q->where('lead_id', $leadId);
+            if (!empty($dealIds)) {
+                $q->orWhereIn('deal_id', $dealIds);
+            }
+        })->delete();
+
+        DiscountApproval::where(function ($q) use ($leadId, $dealIds, $followUpIds) {
+            $q->where('lead_id', $leadId);
+            if (!empty($dealIds)) {
+                $q->orWhereIn('deal_id', $dealIds);
+            }
+            if (!empty($followUpIds)) {
+                $q->orWhereIn('follow_up_id', $followUpIds);
+            }
+        })->delete();
+
+        Deal::withTrashed()->where('lead_id', $leadId)->forceDelete();
+        LeadFollowUp::withTrashed()->where('lead_id', $leadId)->forceDelete();
+        Quotation::withTrashed()->where('lead_id', $leadId)->forceDelete();
+        LeadAssignmentHistory::where('lead_id', $leadId)->delete();
+    }
+
+    /**
      * Delete a customer lead
      */
     public function destroy($id)
@@ -753,19 +977,15 @@ class LeadController extends Controller
                 ], 404);
             }
 
-            $lead->update(['record_status' => 'deleted']);
-            $lead->delete();
-
-            // Cascade soft-delete customer's follow-ups and quotations
-            \App\Models\LeadFollowUp::where('lead_id', $lead->id)->update(['record_status' => 'deleted']);
-            \App\Models\LeadFollowUp::where('lead_id', $lead->id)->delete();
-
-            \App\Models\Quotation::where('lead_id', $lead->id)->update(['record_status' => 'deleted']);
-            \App\Models\Quotation::where('lead_id', $lead->id)->delete();
+            DB::transaction(function () use ($lead) {
+                $lead->update(['record_status' => 'deleted']);
+                $lead->delete();
+                $this->cascadeSoftDeleteLeadChildren($lead->id);
+            });
 
             return response()->json([
                 'status' => true,
-                'message' => 'Lead deleted successfully!',
+                'message' => 'Lead and linked records moved to Trash successfully!',
             ]);
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::error('LeadController@destroy error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
@@ -791,19 +1011,15 @@ class LeadController extends Controller
                 ], 404);
             }
 
-            $lead->update(['record_status' => 'active']);
-            $lead->restore();
-
-            // Cascade restore customer's follow-ups and quotations
-            \App\Models\LeadFollowUp::withTrashed()->where('lead_id', $lead->id)->update(['record_status' => 'active']);
-            \App\Models\LeadFollowUp::withTrashed()->where('lead_id', $lead->id)->restore();
-
-            \App\Models\Quotation::withTrashed()->where('lead_id', $lead->id)->update(['record_status' => 'active']);
-            \App\Models\Quotation::withTrashed()->where('lead_id', $lead->id)->restore();
+            DB::transaction(function () use ($lead) {
+                $lead->update(['record_status' => 'active']);
+                $lead->restore();
+                $this->cascadeRestoreLeadChildren($lead->id);
+            });
 
             return response()->json([
                 'status' => true,
-                'message' => 'Customer lead and associated follow-ups & quotations restored successfully',
+                'message' => 'Customer lead and associated follow-ups, quotations, deals & insurance restored successfully',
                 'data' => $lead,
             ]);
         } catch (\Throwable $e) {
@@ -826,17 +1042,16 @@ class LeadController extends Controller
                 return response()->json(['status' => false, 'message' => 'No lead IDs provided.'], 422);
             }
 
-            foreach ($ids as $id) {
-                $lead = Lead::withTrashed()->where('id', $id)->first();
-                if ($lead) {
-                    $lead->update(['record_status' => 'active']);
-                    $lead->restore();
-                    \App\Models\LeadFollowUp::withTrashed()->where('lead_id', $lead->id)->update(['record_status' => 'active']);
-                    \App\Models\LeadFollowUp::withTrashed()->where('lead_id', $lead->id)->restore();
-                    \App\Models\Quotation::withTrashed()->where('lead_id', $lead->id)->update(['record_status' => 'active']);
-                    \App\Models\Quotation::withTrashed()->where('lead_id', $lead->id)->restore();
+            DB::transaction(function () use ($ids) {
+                foreach ($ids as $id) {
+                    $lead = Lead::withTrashed()->where('id', $id)->first();
+                    if ($lead) {
+                        $lead->update(['record_status' => 'active']);
+                        $lead->restore();
+                        $this->cascadeRestoreLeadChildren($lead->id);
+                    }
                 }
-            }
+            });
 
             return response()->json([
                 'status' => true,
@@ -865,12 +1080,10 @@ class LeadController extends Controller
                 ], 404);
             }
 
-            // Permanently delete associated records
-            \App\Models\LeadFollowUp::withTrashed()->where('lead_id', $lead->id)->forceDelete();
-            \App\Models\Quotation::withTrashed()->where('lead_id', $lead->id)->forceDelete();
-            \App\Models\LeadAssignmentHistory::where('lead_id', $lead->id)->delete();
-
-            $lead->forceDelete();
+            DB::transaction(function () use ($lead) {
+                $this->cascadeForceDeleteLeadChildren($lead->id);
+                $lead->forceDelete();
+            });
 
             return response()->json([
                 'status' => true,
@@ -901,26 +1114,22 @@ class LeadController extends Controller
             $ids = $request->input('ids', $request->input('lead_ids', []));
             $count = 0;
             if (!empty($ids) && is_array($ids)) {
-                foreach ($ids as $id) {
-                    $lead = Lead::find($id);
-                    if ($lead) {
-                        $lead->update(['record_status' => 'deleted']);
-                        $lead->delete();
-
-                        \App\Models\LeadFollowUp::where('lead_id', $lead->id)->update(['record_status' => 'deleted']);
-                        \App\Models\LeadFollowUp::where('lead_id', $lead->id)->delete();
-
-                        \App\Models\Quotation::where('lead_id', $lead->id)->update(['record_status' => 'deleted']);
-                        \App\Models\Quotation::where('lead_id', $lead->id)->delete();
-
-                        $count++;
+                DB::transaction(function () use ($ids, &$count) {
+                    foreach ($ids as $id) {
+                        $lead = Lead::find($id);
+                        if ($lead) {
+                            $lead->update(['record_status' => 'deleted']);
+                            $lead->delete();
+                            $this->cascadeSoftDeleteLeadChildren($lead->id);
+                            $count++;
+                        }
                     }
-                }
+                });
             }
 
             return response()->json([
                 'status' => true,
-                'message' => 'Leads deleted successfully!',
+                'message' => 'Leads and linked records moved to Trash successfully!',
                 'deleted_count' => $count,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
@@ -1555,10 +1764,30 @@ class LeadController extends Controller
                 ->latest('id')
                 ->first();
 
+            $inTrash = false;
+            if (!$existing) {
+                $existing = Lead::withTrashed()
+                    ->with(['brand', 'model', 'variant', 'assignedUser'])
+                    ->where(function ($q) {
+                        $q->whereNotNull('deleted_at')->orWhere('record_status', 'deleted');
+                    })
+                    ->where(function ($q) use ($last10, $rawPhone) {
+                        $q->where('phone', $last10)
+                          ->orWhere('phone', trim($rawPhone))
+                          ->orWhere('phone', 'like', '%' . $last10);
+                    })
+                    ->latest('id')
+                    ->first();
+                if ($existing) {
+                    $inTrash = true;
+                }
+            }
+
             if (!$existing) {
                 return response()->json([
                     'status' => true,
                     'exists' => false,
+                    'in_trash' => false,
                     'data' => null,
                 ]);
             }
@@ -1570,10 +1799,13 @@ class LeadController extends Controller
             return response()->json([
                 'status' => true,
                 'exists' => true,
+                'in_trash' => $inTrash,
                 'data' => [
                     'id' => $existing->id,
                     'name' => $existing->name,
                     'phone' => $existing->phone,
+                    'email' => $existing->email,
+                    'in_trash' => $inTrash,
                     'brand_name' => $existing->brand_name ?: ($existing->brand?->name ?: ''),
                     'model_name' => $modelName,
                     'variant_name' => $variantName,

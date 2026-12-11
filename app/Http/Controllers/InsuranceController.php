@@ -720,7 +720,18 @@ class InsuranceController extends Controller
     public function getInsuranceRecords(Request $request)
     {
         try {
-            $query = Insurance::with(['deal', 'lead', 'renewalHistories'])->latest('id');
+            $viewMode = strtolower((string) ($request->input('view') ?? $request->input('record_view') ?? 'active'));
+            $isTrash = $viewMode === 'trash' || $request->boolean('trash');
+
+            $query = Insurance::with([
+                'deal' => fn ($q) => $q->withTrashed(),
+                'lead' => fn ($q) => $q->withTrashed(),
+                'renewalHistories',
+            ])->latest('id');
+
+            if ($isTrash) {
+                $query->onlyTrashed();
+            }
 
             // Search Filter across all fields
             if ($request->filled('search')) {
@@ -846,6 +857,7 @@ class InsuranceController extends Controller
                     'status' => $status,
                     'renewal_status' => $ins->renewal_status ?? ($status === 'renewed' ? 'Renewed' : 'Pending'),
                     'notes' => $ins->notes ?? '',
+                    'deleted_at' => $ins->deleted_at ? $ins->deleted_at->format('Y-m-d H:i') : null,
                     'created_at' => $ins->created_at ? $ins->created_at->format('Y-m-d H:i:s') : null,
                     'renewal_history' => $ins->renewalHistories ? $ins->renewalHistories->map(function ($h) {
                         return [
@@ -884,6 +896,111 @@ class InsuranceController extends Controller
             return response()->json([
                 'status' => false,
                 'message' => $e->getMessage() ?: 'An error occurred while fetching insurance records.',
+            ], 500);
+        }
+    }
+
+    /**
+     * Soft-delete an insurance record (Move to Trash)
+     */
+    public function destroy(Request $request, $id)
+    {
+        try {
+            $insurance = Insurance::find($id);
+            if (!$insurance) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Insurance record not found.',
+                ], 404);
+            }
+
+            $insurance->delete();
+
+            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+            ActivityLog::record([
+                'user_id' => $user?->id,
+                'module' => 'Insurance',
+                'action' => 'delete',
+                'detail' => "Moved insurance record #{$insurance->id} ({$insurance->customer_name}) to Trash.",
+                'ip_address' => ActivityLog::getClientIpv4($request),
+            ]);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Insurance record moved to Trash successfully.',
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('InsuranceController@destroy error: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'message' => $e->getMessage() ?: 'Failed to move insurance record to Trash.',
+            ], 500);
+        }
+    }
+
+    /**
+     * Restore a soft-deleted insurance record from Trash
+     */
+    public function restore(Request $request, $id)
+    {
+        try {
+            $insurance = Insurance::onlyTrashed()->findOrFail($id);
+            $insurance->restore();
+
+            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+            ActivityLog::record([
+                'user_id' => $user?->id,
+                'module' => 'Insurance',
+                'action' => 'restore',
+                'detail' => "Restored insurance record #{$insurance->id} ({$insurance->customer_name}) from Trash.",
+                'ip_address' => ActivityLog::getClientIpv4($request),
+            ]);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Insurance record restored successfully.',
+                'data' => $insurance,
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('InsuranceController@restore error: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'message' => $e->getMessage() ?: 'Failed to restore insurance record.',
+            ], 500);
+        }
+    }
+
+    /**
+     * Permanently delete an insurance record and its renewal histories
+     */
+    public function forceDelete(Request $request, $id)
+    {
+        try {
+            $insurance = Insurance::withTrashed()->findOrFail($id);
+            $customerName = $insurance->customer_name;
+            $insId = $insurance->id;
+
+            $insurance->renewalHistories()->delete();
+            $insurance->forceDelete();
+
+            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+            ActivityLog::record([
+                'user_id' => $user?->id,
+                'module' => 'Insurance',
+                'action' => 'delete',
+                'detail' => "Permanently deleted insurance record #{$insId} ({$customerName}).",
+                'ip_address' => ActivityLog::getClientIpv4($request),
+            ]);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Insurance record permanently deleted.',
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('InsuranceController@forceDelete error: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'message' => $e->getMessage() ?: 'Failed to permanently delete insurance record.',
             ], 500);
         }
     }

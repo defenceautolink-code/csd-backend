@@ -201,7 +201,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('deals/stats', [DealController::class, 'stats']);
     Route::get('deals/convert-lead/{leadId}', [DealController::class, 'getLeadForDeal']);
     Route::post('deals/convert-lead', [DealController::class, 'convertLead']);
-    Route::post('deals/{id}/insurance', [DealController::class, 'addInsurance']);
     Route::post('deals/{id}/refund-cancel', [DealController::class, 'refundAndCancel']);
     Route::post('deals/{id}/restore', [DealController::class, 'restore']);
     Route::delete('deals/{id}/force', [DealController::class, 'forceDelete']);
@@ -237,12 +236,18 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('insurances/{id}', [InsuranceController::class, 'update']);
     Route::patch('insurances/{id}', [InsuranceController::class, 'update']);
     Route::post('insurances/{id}/renew', [InsuranceController::class, 'renew']);
+    Route::delete('insurances/{id}', [InsuranceController::class, 'destroy']);
+    Route::post('insurances/{id}/restore', [InsuranceController::class, 'restore']);
+    Route::delete('insurances/{id}/force', [InsuranceController::class, 'forceDelete']);
 
     // Separate Dedicated API Routes for All Insurance Records Page
     Route::get('insurance-records', [InsuranceController::class, 'getInsuranceRecords']);
     Route::put('insurance-records/{id}', [InsuranceController::class, 'update']);
     Route::patch('insurance-records/{id}', [InsuranceController::class, 'update']);
     Route::post('insurance-records/{id}/renew', [InsuranceController::class, 'renew']);
+    Route::delete('insurance-records/{id}', [InsuranceController::class, 'destroy']);
+    Route::post('insurance-records/{id}/restore', [InsuranceController::class, 'restore']);
+    Route::delete('insurance-records/{id}/force', [InsuranceController::class, 'forceDelete']);
 
     // Reports & Dealership Analytics API Routes
     Route::prefix('reports')->group(function () {

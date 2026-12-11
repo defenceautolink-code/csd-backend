@@ -463,23 +463,25 @@ class DealController extends Controller
                     'notes' => $validated['notes'] ?? null,
                 ]);
 
-                // Conditionally create Insurance record for this Deal only when insurance is 'Yes'
+                // Always create Insurance record on deal conversion (insurance is always included)
                 $insuranceInput = $validated['insurance'] ?? $request->input('insurance');
-                $shouldCreateInsurance = false;
+                $shouldCreateInsurance = true;
 
-                if (is_string($insuranceInput)) {
-                    $cleaned = strtolower(trim($insuranceInput));
-                    $shouldCreateInsurance = in_array($cleaned, ['yes', 'y', 'true', '1']);
-                } elseif (is_bool($insuranceInput)) {
-                    $shouldCreateInsurance = $insuranceInput;
-                } elseif (is_numeric($insuranceInput)) {
-                    $shouldCreateInsurance = (int) $insuranceInput === 1;
-                } elseif (is_array($insuranceInput)) {
-                    $status = $insuranceInput['status'] ?? $insuranceInput['insurance'] ?? null;
-                    if (is_string($status)) {
-                        $shouldCreateInsurance = in_array(strtolower(trim($status)), ['yes', 'y', 'true', '1']);
-                    } else {
-                        $shouldCreateInsurance = !empty($status);
+                if ($insuranceInput !== null) {
+                    if (is_string($insuranceInput)) {
+                        $cleaned = strtolower(trim($insuranceInput));
+                        $shouldCreateInsurance = !in_array($cleaned, ['no', 'n', 'false', '0']);
+                    } elseif (is_bool($insuranceInput)) {
+                        $shouldCreateInsurance = $insuranceInput;
+                    } elseif (is_numeric($insuranceInput)) {
+                        $shouldCreateInsurance = (int) $insuranceInput !== 0;
+                    } elseif (is_array($insuranceInput)) {
+                        $status = $insuranceInput['status'] ?? $insuranceInput['insurance'] ?? null;
+                        if (is_string($status)) {
+                            $shouldCreateInsurance = !in_array(strtolower(trim($status)), ['no', 'n', 'false', '0']);
+                        } elseif ($status !== null) {
+                            $shouldCreateInsurance = (bool) $status;
+                        }
                     }
                 }
 
@@ -1139,6 +1141,10 @@ class DealController extends Controller
             $deal = Deal::onlyTrashed()->findOrFail($id);
             $deal->restore();
 
+            if (strtolower((string) $deal->deal_status) !== 'cancelled') {
+                Insurance::onlyTrashed()->where('deal_id', $deal->id)->restore();
+            }
+
             return response()->json([
                 'status' => true,
                 'message' => 'Deal restored successfully!',
@@ -1240,120 +1246,6 @@ class DealController extends Controller
             return response()->json([
                 'status' => false,
                 'message' => $e->getMessage() ?: 'An error occurred while fetching deal statistics.',
-            ], 500);
-        }
-    }
-
-    /**
-     * Add / Attach insurance policy to an existing deal (Task 8)
-     */
-    public function addInsurance(Request $request, $id)
-    {
-        try {
-            $deal = Deal::findOrFail($id);
-
-            $validated = $request->validate([
-                'insurance_company' => 'required|string|max:150',
-                'policy_number' => 'required|string|max:100',
-                'insurance_type' => 'nullable|string|max:50',
-                'policy_start_date' => 'required|date',
-                'policy_expiry_date' => 'nullable|date',
-                'premium_amount' => 'required|numeric|min:0',
-                'reminder_days_before' => 'nullable|integer|min:0',
-                'reminder_date' => 'nullable|date',
-                'vehicle_number' => 'nullable|string|max:100',
-                'notes' => 'nullable|string',
-            ]);
-
-            $delivDate = $validated['policy_start_date'];
-            $expiryDate = $validated['policy_expiry_date'] ?? \Illuminate\Support\Carbon::parse($delivDate)->addDays(365)->format('Y-m-d');
-            $reminderDays = (int) ($validated['reminder_days_before'] ?? 15);
-            $reminderDate = $validated['reminder_date'] ?? \Illuminate\Support\Carbon::parse($expiryDate)->subDays($reminderDays)->format('Y-m-d');
-
-            $vehicleNumber = $validated['vehicle_number'] ?? $deal->registration_number ?? $deal->vin_chassis_number ?? 'PENDING';
-
-            $insurance = Insurance::create([
-                'deal_id' => $deal->id,
-                'lead_id' => $deal->lead_id,
-                'customer_id' => $deal->lead_id,
-                'customer_name' => $deal->customer_name,
-                'customer_phone' => $deal->customer_phone,
-                'customer_email' => $deal->customer_email,
-                'customer_address' => $deal->customer_city ?? $deal->customer_address,
-                'vehicle_name' => $deal->model_variant,
-                'vehicle_number' => $vehicleNumber,
-                'registration_number' => $vehicleNumber,
-                'vin_chassis_number' => $deal->vin_chassis_number,
-                'engine_number' => $deal->engine_number,
-                'insurance_company' => $validated['insurance_company'],
-                'policy_number' => $validated['policy_number'],
-                'insurance_type' => $validated['insurance_type'] ?? 'Comprehensive Zero-Dep (1+3 Yrs)',
-                'policy_start_date' => $delivDate,
-                'policy_expiry_date' => $expiryDate,
-                'delivery_date' => $delivDate,
-                'start_date' => $delivDate,
-                'expiry_date' => $expiryDate,
-                'next_insurance_date' => $expiryDate,
-                'premium_amount' => (float) $validated['premium_amount'],
-                'reminder_days_before' => $reminderDays,
-                'reminder_date' => $reminderDate,
-                'renewal_status' => 'Pending',
-                'status' => 'active',
-                'notes' => $validated['notes'] ?? "Insurance policy added for Deal #{$deal->deal_number}",
-            ]);
-
-            // Also create renewal history record
-            $insurance->renewalHistories()->create([
-                'deal_id' => $deal->id,
-                'policy_number' => $validated['policy_number'],
-                'insurance_company' => $validated['insurance_company'],
-                'insurance_type' => $validated['insurance_type'] ?? 'Comprehensive Zero-Dep (1+3 Yrs)',
-                'policy_start_date' => $delivDate,
-                'policy_expiry_date' => $expiryDate,
-                'premium_amount' => (float) $validated['premium_amount'],
-                'reminder_days_before' => $reminderDays,
-                'reminder_date' => $reminderDate,
-                'renewal_status' => 'Active',
-                'renewed_at' => now(),
-                'notes' => $validated['notes'] ?? "Insurance policy added for Deal #{$deal->deal_number}",
-            ]);
-
-            $deal->update([
-                'has_insurance' => 'Yes',
-                'insurance' => 'Yes',
-                'insurance_amount' => (float) $validated['premium_amount'],
-                'insurance_company' => $validated['insurance_company'],
-                'policy_number' => $validated['policy_number'],
-            ]);
-
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
-            ActivityLog::record([
-                'user_id' => $user?->id,
-                'module' => 'Insurance',
-                'action' => 'add',
-                'detail' => "Added insurance policy #{$validated['policy_number']} ({$validated['insurance_company']}) for Deal #{$deal->deal_number} ({$deal->customer_name}).",
-                'ip_address' => ActivityLog::getClientIpv4($request),
-            ]);
-
-            return response()->json([
-                'status' => true,
-                'message' => 'Insurance policy added successfully!',
-                'data' => [
-                    'deal' => $deal->fresh(['insurances']),
-                    'insurance' => $insurance,
-                ],
-            ]);
-        } catch (\Illuminate\Validation\ValidationException $e) {
-            return response()->json([
-                'status' => false,
-                'message' => $this->firstValidationMessage($e),
-                'errors' => $e->errors(),
-            ], 422);
-        } catch (\Throwable $e) {
-            Log::error('DealController@addInsurance error: ' . $e->getMessage());
-            return response()->json([
-                'status' => false,
-                'message' => $e->getMessage() ?: 'Failed to attach insurance to deal.',
             ], 500);
         }
     }
@@ -1575,7 +1467,7 @@ class DealController extends Controller
                 $ins->renewalHistories()->delete();
                 $ins->forceDelete();
             } else {
-                $ins->renewalHistories()->delete();
+                // Keep renewalHistories intact on soft delete so restoring the deal preserves policy history
                 $ins->delete();
             }
         }
