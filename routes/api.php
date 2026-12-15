@@ -163,8 +163,10 @@ Route::middleware('auth:sanctum')->group(function () {
     // Lead Assignment History Master CRUD API
     Route::apiResource('lead-assignments', LeadAssignmentHistoryController::class);
 
-    // Trigger Birthday & Anniversary Greetings Dispatch
+    // Trigger Birthday & Anniversary Greetings Dispatch & Admin Toggles
     Route::get('leads/send-greetings-now', [LeadController::class, 'sendGreetingsNow']);
+    Route::get('leads/wish-settings', [LeadController::class, 'getWishSettings']);
+    Route::put('leads/wish-settings', [LeadController::class, 'updateWishSettings']);
 
     // Check Duplicate Phone on Lead Creation
     Route::get('leads/check-phone', [LeadController::class, 'checkPhone']);

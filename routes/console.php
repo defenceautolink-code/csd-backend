@@ -9,11 +9,11 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 /**
- * Daily automated cron schedule to dispatch customer Birthday & Anniversary greetings
- * Runs automatically every morning at 10:20 AM IST (Indian Standard Time / Asia/Kolkata)
+ * Daily automated cron schedule to dispatch customer Birthday & Anniversary greetings (Email + WhatsApp)
+ * Temporarily set to 12:01 PM IST for testing (change back to '08:00' after testing)
  */
 Schedule::command('leads:send-wishes')
-    ->dailyAt('10:20')
+    ->dailyAt('08:00')
     ->timezone('Asia/Kolkata')
     ->withoutOverlapping()
     ->appendOutputTo(storage_path('logs/wishes-cron.log'));

@@ -16,6 +16,7 @@ use App\Models\LeadSource;
 use App\Models\LeadStatus;
 use App\Models\Quotation;
 use App\Models\User;
+use App\Models\WishSetting;
 use App\Models\ActivityLog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -1701,6 +1702,117 @@ class LeadController extends Controller
         }
 
         return User::where('role', 'Super Admin')->first()?->id ?? User::where('status', 'Active')->first()?->id ?? User::first()?->id;
+    }
+
+    /**
+     * Check whether the authenticated user has Admin / Super Admin role.
+     */
+    protected function isAdminUser($user): bool
+    {
+        if (!$user || empty($user->role)) {
+            return false;
+        }
+        $normalized = strtolower(str_replace([' ', '-'], '_', trim((string) $user->role)));
+        return in_array($normalized, ['super_admin', 'admin'], true);
+    }
+
+    /**
+     * Get automated Birthday & Anniversary WhatsApp toggle settings (Admin only).
+     */
+    public function getWishSettings(Request $request)
+    {
+        try {
+            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+            if (!$this->isAdminUser($user)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Only Admin can view automated wish settings.',
+                ], 403);
+            }
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Wish settings retrieved successfully.',
+                'data' => WishSetting::currentSettings(),
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'status' => false,
+                'message' => $e->getMessage() ?: 'Failed to fetch wish settings.',
+            ], 500);
+        }
+    }
+
+    /**
+     * Update automated Birthday & Anniversary WhatsApp toggle settings (Admin only).
+     */
+    public function updateWishSettings(Request $request)
+    {
+        try {
+            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+            if (!$this->isAdminUser($user)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Only Admin can update automated wish settings.',
+                ], 403);
+            }
+
+            $request->validate([
+                'birthday_enabled' => 'sometimes|boolean',
+                'anniversary_enabled' => 'sometimes|boolean',
+            ]);
+
+            if (!$request->has('birthday_enabled') && !$request->has('anniversary_enabled')) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'At least one toggle setting is required.',
+                ], 422);
+            }
+
+            $current = WishSetting::currentSettings();
+            $birthdayEnabled = $request->has('birthday_enabled')
+                ? $request->boolean('birthday_enabled')
+                : $current['birthday_enabled'];
+            $anniversaryEnabled = $request->has('anniversary_enabled')
+                ? $request->boolean('anniversary_enabled')
+                : $current['anniversary_enabled'];
+
+            $setting = WishSetting::query()->latest('id')->first();
+            if ($setting) {
+                $setting->update([
+                    'birthday_enabled' => $birthdayEnabled,
+                    'anniversary_enabled' => $anniversaryEnabled,
+                    'updated_by' => $user?->id,
+                ]);
+            } else {
+                $setting = WishSetting::create([
+                    'birthday_enabled' => $birthdayEnabled,
+                    'anniversary_enabled' => $anniversaryEnabled,
+                    'updated_by' => $user?->id,
+                ]);
+            }
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Wish automation settings updated successfully.',
+                'data' => [
+                    'birthday_enabled' => (bool) $setting->birthday_enabled,
+                    'anniversary_enabled' => (bool) $setting->anniversary_enabled,
+                    'updated_at' => $setting->updated_at,
+                ],
+            ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Invalid toggle value.',
+                'errors' => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'status' => false,
+                'message' => $e->getMessage() ?: 'Failed to update wish settings.',
+            ], 500);
+        }
     }
 
     /**

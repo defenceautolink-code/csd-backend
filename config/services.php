@@ -35,4 +35,22 @@ return [
         ],
     ],
 
+    'whatsapp' => [
+        'api_url' => env('WHATSAPP_API_URL', 'https://partnersv1.pinbot.ai/v3'),
+        'api_key' => env('WHATSAPP_API_KEY'),
+        'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
+        'templates' => [
+            'birthday' => [
+                'id' => env('WHATSAPP_BIRTHDAY_TEMPLATE_ID', '39151032'),
+                'name' => env('WHATSAPP_BIRTHDAY_TEMPLATE_NAME', 'brithtemp'),
+                'language' => 'en',
+            ],
+            'anniversary' => [
+                'id' => env('WHATSAPP_ANNIVERSARY_TEMPLATE_ID', '39151033'),
+                'name' => env('WHATSAPP_ANNIVERSARY_TEMPLATE_NAME', 'annitem'),
+                'language' => 'en',
+            ],
+        ],
+    ],
+
 ];
