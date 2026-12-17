@@ -260,7 +260,7 @@ class AuthController extends Controller
     }
 
     /**
-     * Send Password Reset Link to Email (4-minute validity)
+     * Send 6-Digit Password Reset OTP to Email (5-minute validity)
      */
     public function forgotPassword(Request $request)
     {
@@ -269,45 +269,43 @@ class AuthController extends Controller
                 'email' => ['required', 'email'],
             ]);
 
-            $user = User::where('email', $request->email)->first();
+            $email = trim((string) $request->email);
+            $user = User::where('email', $email)->first();
 
-            if (!$user) {
+            if (!$user || strtolower($user->status ?? '') === 'deleted' || $user->trashed()) {
                 return response()->json([
                     'status' => false,
-                    'message' => 'No account found with this email address.',
+                    'message' => 'No active account found with this email address.',
                     'errors' => [
-                        'email' => ['No account found with this email address.'],
+                        'email' => ['No active account found with this email address.'],
                     ],
                 ], 404);
             }
 
-            // Generate secure 64-character random token
-            $rawToken = Str::random(64);
-            $hashedToken = Hash::make($rawToken);
+            if (strtolower($user->status ?? '') !== 'active') {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Your account is inactive. Please contact your administrator.',
+                ], 403);
+            }
 
-            // Store in password_reset_tokens table with current timestamp
+            // Generate 6-digit OTP and store hashed value
+            $otp = (string) random_int(100000, 999999);
+            $hashedOtp = Hash::make($otp);
+
             DB::table('password_reset_tokens')->updateOrInsert(
                 ['email' => $user->email],
                 [
-                    'token' => $hashedToken,
+                    'token' => $hashedOtp,
                     'created_at' => Carbon::now(),
                 ]
             );
 
-            // Dynamically detect frontend origin (works seamlessly across localhost & live staging/prod)
-            $frontendUrl = $request->header('origin');
-            if (!$frontendUrl) {
-                $frontendUrl = config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:3000'));
-            }
-
-            $resetUrl = rtrim($frontendUrl, '/') . '/reset-password?token=' . urlencode($rawToken) . '&email=' . urlencode($user->email);
-
-            // Send branded reset email (4 minutes validity)
-            Mail::to($user->email)->send(new ResetPasswordMail($user, $resetUrl, 4));
+            Mail::to($user->email)->send(new ResetPasswordMail($user, $otp, 5));
 
             return response()->json([
                 'status' => true,
-                'message' => 'Password reset link has been sent to your email successfully. Please check your inbox.',
+                'message' => 'A 6-digit verification OTP has been sent to your email.',
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
@@ -319,13 +317,83 @@ class AuthController extends Controller
             Log::error('AuthController@forgotPassword error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
             return response()->json([
                 'status' => false,
-                'message' => 'Failed to send password reset email. ' . $e->getMessage(),
+                'message' => 'Failed to send verification OTP. ' . $e->getMessage(),
             ], 500);
         }
     }
 
     /**
-     * Reset Password with Token (Strict 4-minute validity)
+     * Verify 6-Digit Email OTP and Issue Short-Lived Password Reset Token
+     */
+    public function verifyOtp(Request $request)
+    {
+        try {
+            $request->validate([
+                'email' => ['required', 'email'],
+                'otp' => ['required', 'digits:6'],
+            ]);
+
+            $email = trim((string) $request->email);
+            $record = DB::table('password_reset_tokens')->where('email', $email)->first();
+
+            if (!$record) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'No active OTP request found. Please request a new OTP.',
+                ], 422);
+            }
+
+            $createdAt = Carbon::parse($record->created_at);
+            if ($createdAt->copy()->addMinutes(5)->isPast()) {
+                DB::table('password_reset_tokens')->where('email', $email)->delete();
+
+                return response()->json([
+                    'status' => false,
+                    'message' => 'The OTP has expired (valid for 5 minutes). Please request a new OTP.',
+                ], 422);
+            }
+
+            if (!Hash::check((string) $request->otp, $record->token)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Invalid OTP. Please check the 6-digit code sent to your email.',
+                    'errors' => [
+                        'otp' => ['Invalid OTP code.'],
+                    ],
+                ], 422);
+            }
+
+            // Issue a one-time reset token for step 3 (New Password + Confirm Password)
+            $resetToken = Str::random(64);
+            DB::table('password_reset_tokens')->where('email', $email)->update([
+                'token' => Hash::make($resetToken),
+                'created_at' => Carbon::now(),
+            ]);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'OTP verified successfully! Please enter your new password.',
+                'data' => [
+                    'reset_token' => $resetToken,
+                ],
+            ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => false,
+                'message' => $this->firstValidationMessage($e),
+                'errors' => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            Log::error('AuthController@verifyOtp error: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            return response()->json([
+                'status' => false,
+                'message' => $e->getMessage() ?: 'Failed to verify OTP.',
+            ], 500);
+        }
+    }
+
+    /**
+     * Reset Password with Verified Reset Token (Strict 5-minute validity)
      */
     public function resetPassword(Request $request)
     {
@@ -336,35 +404,34 @@ class AuthController extends Controller
                 'password' => ['required', 'string', 'min:6', 'confirmed'],
             ]);
 
-            $record = DB::table('password_reset_tokens')->where('email', $request->email)->first();
+            $email = trim((string) $request->email);
+            $record = DB::table('password_reset_tokens')->where('email', $email)->first();
 
             if (!$record || !Hash::check($request->token, $record->token)) {
                 return response()->json([
                     'status' => false,
-                    'message' => 'Invalid or expired password reset link.',
+                    'message' => 'Invalid or expired reset session. Please verify OTP again.',
                     'errors' => [
-                        'token' => ['This password reset link is invalid or has already been used.'],
+                        'token' => ['Reset session is invalid or has already been used.'],
                     ],
                 ], 422);
             }
 
-            // Check 4-minute validity window
+            // Check 5-minute validity window
             $createdAt = Carbon::parse($record->created_at);
-            if ($createdAt->copy()->addMinutes(4)->isPast()) {
-                // Delete expired token
-                DB::table('password_reset_tokens')->where('email', $request->email)->delete();
+            if ($createdAt->copy()->addMinutes(5)->isPast()) {
+                DB::table('password_reset_tokens')->where('email', $email)->delete();
 
                 return response()->json([
                     'status' => false,
-                    'message' => 'The password reset link has expired (it was valid for 4 minutes). Please request a new link.',
+                    'message' => 'Your reset session has expired. Please request a new OTP.',
                     'errors' => [
-                        'token' => ['The password reset link has expired (validity is 4 minutes). Please request a new link.'],
+                        'token' => ['Reset session expired. Please request a new OTP.'],
                     ],
                 ], 422);
             }
 
-            // Find user and update password
-            $user = User::where('email', $request->email)->first();
+            $user = User::where('email', $email)->first();
             if (!$user) {
                 return response()->json([
                     'status' => false,
@@ -375,12 +442,12 @@ class AuthController extends Controller
             $user->password = Hash::make($request->password);
             $user->save();
 
-            // Invalidate the token immediately so it cannot be reused
-            DB::table('password_reset_tokens')->where('email', $request->email)->delete();
+            // Invalidate reset token & clear older sessions
+            DB::table('password_reset_tokens')->where('email', $email)->delete();
 
             return response()->json([
                 'status' => true,
-                'message' => 'Password has been reset successfully! Redirecting to login...',
+                'message' => 'Password updated successfully! You can now sign in with your new password.',
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([

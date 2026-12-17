@@ -14,16 +14,16 @@ class ResetPasswordMail extends Mailable
     use Queueable, SerializesModels;
 
     public User $user;
-    public string $resetUrl;
+    public string $otp;
     public int $validityMinutes;
 
     /**
      * Create a new message instance.
      */
-    public function __construct(User $user, string $resetUrl, int $validityMinutes = 4)
+    public function __construct(User $user, string $otp, int $validityMinutes = 5)
     {
         $this->user = $user;
-        $this->resetUrl = $resetUrl;
+        $this->otp = $otp;
         $this->validityMinutes = $validityMinutes;
     }
 
@@ -33,7 +33,7 @@ class ResetPasswordMail extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: 'Password Reset Request – Defence Autolink CRM',
+            subject: 'Password Reset OTP – Defence Autolink CRM',
         );
     }
 
@@ -46,7 +46,7 @@ class ResetPasswordMail extends Mailable
             view: 'emails.reset-password',
             with: [
                 'user' => $this->user,
-                'resetUrl' => $this->resetUrl,
+                'otp' => $this->otp,
                 'validityMinutes' => $this->validityMinutes,
             ],
         );
