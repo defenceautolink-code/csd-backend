@@ -12,12 +12,48 @@ use Illuminate\Validation\Rule;
 class UserController extends Controller
 {
     /**
+     * Reusable validation rules for assigning an active Sales Manager to a Sales Executive
+     */
+    private function salesManagerAssignmentRules(string $role, ?int $ignoreUserId = null): array
+    {
+        if (strtolower(trim($role)) !== strtolower(UserRole::SALES_EXECUTIVE->value)) {
+            return ['nullable'];
+        }
+
+        return [
+            'required',
+            'integer',
+            Rule::exists('users', 'id')->where(function ($query) use ($ignoreUserId) {
+                $query->whereIn('role', ['Sales Manager', 'sales_manager', 'Manager', 'manager'])
+                    ->whereNull('deleted_at')
+                    ->where(function ($sq) {
+                        $sq->whereNull('status')->orWhere('status', '!=', 'deleted');
+                    });
+                if ($ignoreUserId) {
+                    $query->where('id', '!=', $ignoreUserId);
+                }
+            }),
+        ];
+    }
+
+    /**
      * Get list of all users
      */
     public function index(Request $request)
     {
         try {
-            $query = User::query();
+            $authUser = $this->currentAuthUser($request);
+            $query = User::with('salesManager:id,name,email,role');
+
+            // Team scoping: Sales Manager sees only their team (assigned Sales Executives + self)
+            if ($this->isSalesManagerRole($authUser)) {
+                $teamIds = $this->getScopedTeamUserIds($authUser, true);
+                $query->whereIn('id', !empty($teamIds) ? $teamIds : [-1]);
+            }
+
+            if ($request->filled('sales_manager_id')) {
+                $query->where('sales_manager_id', (int) $request->sales_manager_id);
+            }
 
             // Search by name, email, phone
             if ($request->filled('search')) {
@@ -115,10 +151,13 @@ class UserController extends Controller
                 'password' => 'required|string|min:6',
                 'phone' => ['required', 'string', 'regex:/^[0-9]{10}$/'],
                 'role' => ['required', Rule::in(UserRole::values())],
+                'sales_manager_id' => $this->salesManagerAssignmentRules((string) $request->input('role', '')),
                 'profile_photo' => 'nullable|file|image|max:2048',
                 'status' => 'nullable|string|in:Active,Inactive,active,inactive',
             ], [
                 'phone.regex' => 'Contact number must be exactly 10 digits.',
+                'sales_manager_id.required' => 'Please select a Sales Manager for this Sales Executive.',
+                'sales_manager_id.exists' => 'Selected user must be an active Sales Manager.',
             ]);
 
             // Release email held by any previously soft-deleted user so a fresh user gets a new ID and starts clean
@@ -137,6 +176,7 @@ class UserController extends Controller
                 $photoPath = '/uploads/users/' . $filename;
             }
 
+            $isExecutive = $request->role === UserRole::SALES_EXECUTIVE->value;
             $user = User::create([
                 'name' => $request->name,
                 'email' => $request->email,
@@ -144,8 +184,11 @@ class UserController extends Controller
                 'password' => Hash::make($request->password),
                 'profile_photo' => $photoPath,
                 'role' => $request->role,
+                'sales_manager_id' => $isExecutive ? (int) $request->sales_manager_id : null,
                 'status' => $request->filled('status') ? ucfirst(strtolower($request->status)) : 'Active',
             ]);
+
+            $user->load('salesManager:id,name,email,role');
 
             return response()->json([
                 'status' => true,
@@ -173,7 +216,7 @@ class UserController extends Controller
     public function show($id)
     {
         try {
-            $user = User::find($id);
+            $user = User::with('salesManager:id,name,email,role')->find($id);
 
             if (!$user) {
                 return response()->json([
@@ -202,7 +245,7 @@ class UserController extends Controller
     public function update(Request $request, $id)
     {
         try {
-            $user = User::find($id);
+            $user = User::with('salesManager:id,name,email,role')->find($id);
 
             if (!$user) {
                 return response()->json([
@@ -211,15 +254,20 @@ class UserController extends Controller
                 ], 404);
             }
 
+            $effectiveRole = $request->filled('role') ? (string) $request->role : (string) $user->role;
+
             $request->validate([
                 'name' => 'sometimes|string|max:255',
                 'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
                 'phone' => ['required', 'string', 'regex:/^[0-9]{10}$/'],
                 'role' => ['sometimes', Rule::in(UserRole::values())],
+                'sales_manager_id' => $this->salesManagerAssignmentRules($effectiveRole, (int) $user->id),
                 'profile_photo' => 'nullable|file|image|max:2048',
                 'status' => 'nullable|string|in:Active,Inactive,active,inactive',
             ], [
                 'phone.regex' => 'Contact number must be exactly 10 digits.',
+                'sales_manager_id.required' => 'Please select a Sales Manager for this Sales Executive.',
+                'sales_manager_id.exists' => 'Selected user must be an active Sales Manager.',
             ]);
 
             // Process Profile Photo
@@ -245,6 +293,9 @@ class UserController extends Controller
             if ($request->filled('role')) {
                 $updateData['role'] = $request->role;
             }
+            $updateData['sales_manager_id'] = ($effectiveRole === UserRole::SALES_EXECUTIVE->value && $request->filled('sales_manager_id'))
+                ? (int) $request->sales_manager_id
+                : null;
             if ($request->filled('status')) {
                 $statusFormatted = ucfirst(strtolower($request->status));
                 $updateData['status'] = $statusFormatted;
@@ -268,6 +319,7 @@ class UserController extends Controller
             }
 
             $user->update($updateData);
+            $user->refresh()->load('salesManager:id,name,email,role');
 
             return response()->json([
                 'status' => true,
@@ -295,7 +347,7 @@ class UserController extends Controller
     public function destroy($id)
     {
         try {
-            $user = User::find($id);
+            $user = User::with('salesManager:id,name,email,role')->find($id);
 
             if (!$user) {
                 return response()->json([
@@ -323,6 +375,9 @@ class UserController extends Controller
                 ->where('tokenable_type', get_class($user))
                 ->where('tokenable_id', $user->id)
                 ->delete();
+
+            // Detach any team executives if a Sales Manager is removed so they don't reference a deleted manager
+            User::where('sales_manager_id', $user->id)->update(['sales_manager_id' => null]);
 
             $user->update(['status' => 'deleted']);
             $user->delete();
@@ -398,7 +453,7 @@ class UserController extends Controller
         try {
             $user = null;
             if (!empty($id)) {
-                $user = User::find($id);
+                $user = User::with('salesManager:id,name,email,role')->find($id);
             }
             if (!$user) {
                 $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
@@ -451,7 +506,7 @@ class UserController extends Controller
         try {
             $user = null;
             if (!empty($id)) {
-                $user = User::find($id);
+                $user = User::with('salesManager:id,name,email,role')->find($id);
             }
             if (!$user) {
                 $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
@@ -512,17 +567,24 @@ class UserController extends Controller
     public function stats(Request $request)
     {
         try {
-            $totalUsers = User::count();
-            $superAdmins = User::where(function ($q) {
+            $authUser = $this->currentAuthUser($request);
+            $baseQuery = User::query();
+            if ($this->isSalesManagerRole($authUser)) {
+                $teamIds = $this->getScopedTeamUserIds($authUser, true);
+                $baseQuery->whereIn('id', !empty($teamIds) ? $teamIds : [-1]);
+            }
+
+            $totalUsers = (clone $baseQuery)->count();
+            $superAdmins = (clone $baseQuery)->where(function ($q) {
                 $q->where('role', 'Super Admin')
                   ->orWhere('role', 'admin');
             })->count();
-            $salesTeam = User::where(function ($q) {
+            $salesTeam = (clone $baseQuery)->where(function ($q) {
                 $q->whereIn('role', ['Sales Executive', 'Sales Manager'])
                   ->orWhere('role', 'like', '%sales%');
             })->count();
-            $registeredCustomers = User::where('role', 'Customer')->count();
-            $activeUsers = User::where('status', 'Active')->count();
+            $registeredCustomers = (clone $baseQuery)->where('role', 'Customer')->count();
+            $activeUsers = (clone $baseQuery)->where('status', 'Active')->count();
 
             return response()->json([
                 'status' => true,

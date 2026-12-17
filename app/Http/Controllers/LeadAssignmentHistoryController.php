@@ -16,7 +16,9 @@ class LeadAssignmentHistoryController extends Controller
     public function index(Request $request)
     {
         try {
+            $authUser = $this->currentAuthUser($request);
             $query = LeadAssignmentHistory::with(['lead', 'assignedToUser', 'assignedByUser']);
+            $this->applyUserOrLeadScope($query, $authUser, ['assign_to', 'assign_by']);
 
             // Filter by Lead ID
             if ($request->filled('lead_id')) {

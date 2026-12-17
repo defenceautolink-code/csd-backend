@@ -74,12 +74,8 @@ class LeadController extends Controller
             }
 
             // Backend Role-Based Lead Access:
-            // Sales Executive receives only their assigned leads
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $query->where(function ($q) use ($user) {
-                    $q->where('assigned_to', $user->id);
-                });
-            }
+            // Sales Executive receives only their assigned leads; Sales Manager receives only their team's leads
+            $this->applyUserColumnScope($query, 'assigned_to', $user);
 
             // Search across customer name, phone, email, model/variant, city, brand
             if ($request->filled('search')) {
@@ -545,15 +541,12 @@ class LeadController extends Controller
                 ], 404);
             }
 
-            // Scope check for Sales Executive
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $isOwner = ($lead->assigned_to == $user->id);
-                if (!$isOwner) {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'You do not have permission to access this lead.',
-                    ], 403);
-                }
+            // Scope check for Sales Executive & Sales Manager team
+            if (!$this->canAccessTeamRecord($user, $lead->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to access this lead.',
+                ], 403);
             }
 
             return response()->json([
@@ -577,6 +570,7 @@ class LeadController extends Controller
     {
         try {
             $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+            $user = $this->currentAuthUser();
             $lead = Lead::find($id);
 
             if (!$lead) {
@@ -586,15 +580,19 @@ class LeadController extends Controller
                 ], 404);
             }
 
-            // Scope check for Sales Executive
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $isOwner = ($lead->assigned_to == $user->id);
-                if (!$isOwner) {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'You do not have permission to update this lead.',
-                    ], 403);
-                }
+            if (!$this->canAccessTeamRecord($user, $lead->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to delete this lead.',
+                ], 403);
+            }
+
+            // Scope check for Sales Executive & Sales Manager team
+            if (!$this->canAccessTeamRecord($user, $lead->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to update this lead.',
+                ], 403);
             }
 
             $request->validate([
@@ -781,6 +779,7 @@ class LeadController extends Controller
     {
         try {
             $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+            $user = $this->currentAuthUser();
             $lead = Lead::find($id);
 
             if (!$lead) {
@@ -790,15 +789,19 @@ class LeadController extends Controller
                 ], 404);
             }
 
-            // Scope check for Sales Executive
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $isOwner = ($lead->assigned_to == $user->id);
-                if (!$isOwner) {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'You do not have permission to update this lead.',
-                    ], 403);
-                }
+            if (!$this->canAccessTeamRecord($user, $lead->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to delete this lead.',
+                ], 403);
+            }
+
+            // Scope check for Sales Executive & Sales Manager team
+            if (!$this->canAccessTeamRecord($user, $lead->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to update this lead.',
+                ], 403);
             }
 
             $updateData = [];
@@ -969,6 +972,7 @@ class LeadController extends Controller
     public function destroy($id)
     {
         try {
+            $user = $this->currentAuthUser();
             $lead = Lead::find($id);
 
             if (!$lead) {
@@ -976,6 +980,13 @@ class LeadController extends Controller
                     'status' => false,
                     'message' => 'Lead not found',
                 ], 404);
+            }
+
+            if (!$this->canAccessTeamRecord($user, $lead->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to delete this lead.',
+                ], 403);
             }
 
             DB::transaction(function () use ($lead) {
@@ -1003,6 +1014,7 @@ class LeadController extends Controller
     public function restore($id)
     {
         try {
+            $user = $this->currentAuthUser();
             $lead = Lead::withTrashed()->where('id', $id)->first();
 
             if (!$lead) {
@@ -1010,6 +1022,13 @@ class LeadController extends Controller
                     'status' => false,
                     'message' => 'Deleted lead not found',
                 ], 404);
+            }
+
+            if (!$this->canAccessTeamRecord($user, $lead->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to restore this lead.',
+                ], 403);
             }
 
             DB::transaction(function () use ($lead) {
@@ -1257,12 +1276,21 @@ class LeadController extends Controller
                 'remarks' => 'nullable|string|max:1000',
             ]);
 
+            $authUser = $this->currentAuthUser($request);
             $ids = $request->input('ids', $request->input('lead_ids', []));
 
             [$assignedToId, $assignedUserName] = $this->resolveAssignToUser($request->assigned_to, $request->assigned_user_name);
+            if ($this->isSalesManagerRole($authUser) && $assignedToId && !$this->canAccessTeamRecord($authUser, $assignedToId)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You can only assign leads to Sales Executives in your own team.',
+                ], 403);
+            }
             $assignById = $this->resolveAssignByUserId($request->assign_by);
 
-            $count = Lead::whereIn('id', $ids)->update([
+            $assignQuery = Lead::whereIn('id', $ids);
+            $this->applyUserColumnScope($assignQuery, 'assigned_to', $authUser);
+            $count = $assignQuery->update([
                 'assigned_to' => $assignedToId,
                 'assigned_user_name' => $assignedUserName,
             ]);
@@ -1970,12 +1998,8 @@ class LeadController extends Controller
                 // Ignore if deals table is not yet migrated or empty
             }
 
-            // 3. Role-Based Access: Sales Executive receives only their assigned leads
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $query->where(function ($q) use ($user) {
-                    $q->where('assigned_to', $user->id);
-                });
-            }
+            // 3. Role-Based Access: Sales Executive receives only their assigned leads; Sales Manager receives team leads
+            $this->applyUserColumnScope($query, 'assigned_to', $user);
 
             // 4. Optional Date Range Filtering
             $startDate = $request->input('start_date') ?? $request->input('startDate') ?? $request->input('from_date') ?? $request->input('date_from');
@@ -2010,11 +2034,7 @@ class LeadController extends Controller
 
             // Overall Total Leads count (for reference)
             $allLeadsQuery = Lead::query();
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $allLeadsQuery->where(function ($q) use ($user) {
-                    $q->where('assigned_to', $user->id);
-                });
-            }
+            $this->applyUserColumnScope($allLeadsQuery, 'assigned_to', $user);
             $totalLeads = $allLeadsQuery->count();
 
             return response()->json([

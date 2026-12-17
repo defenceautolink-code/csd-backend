@@ -50,15 +50,8 @@ class FollowUpController extends Controller
                 });
             }
 
-            // Role-based Access Control
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $query->where(function ($q) use ($user) {
-                    $q->where('user_id', $user->id)
-                      ->orWhereHas('lead', function ($leadQuery) use ($user) {
-                          $leadQuery->withTrashed()->where('assigned_to', $user->id);
-                      });
-                });
-            }
+            // Role-based Access Control (Sales Executive: self; Sales Manager: team)
+            $this->applyUserOrLeadScope($query, $user, 'user_id');
 
             // Filter by Lead ID
             if ($request->filled('lead_id')) {
@@ -471,10 +464,8 @@ class FollowUpController extends Controller
 
             $leadQuery = Lead::where('id', $targetLeadId);
 
-            // Security check for Sales Executive role
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $leadQuery->where('assigned_to', $user->id);
-            }
+            // Security check for Sales Executive & Sales Manager team
+            $this->applyUserColumnScope($leadQuery, 'assigned_to', $user);
 
             $lead = $leadQuery->first();
 
@@ -591,17 +582,12 @@ class FollowUpController extends Controller
                 ], 404);
             }
 
-            // Security check for Sales Executive role
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $isOwner = ($followUp->user_id == $user->id) ||
-                           ($followUp->lead && $followUp->lead->assigned_to == $user->id);
-
-                if (!$isOwner) {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'You do not have permission to view this follow-up record.',
-                    ], 403);
-                }
+            // Security check for Sales Executive & Sales Manager team
+            if (!$this->canAccessTeamRecord($user, $followUp->user_id, $followUp->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to view this follow-up record.',
+                ], 403);
             }
 
             return response()->json([
@@ -635,17 +621,12 @@ class FollowUpController extends Controller
                 ], 404);
             }
 
-            // Security check for Sales Executive role
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $isOwner = ($followUp->user_id == $user->id) ||
-                           ($followUp->lead && $followUp->lead->assigned_to == $user->id);
-
-                if (!$isOwner) {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'You do not have permission to update this follow-up record.',
-                    ], 403);
-                }
+            // Security check for Sales Executive & Sales Manager team
+            if (!$this->canAccessTeamRecord($user, $followUp->user_id, $followUp->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to update this follow-up record.',
+                ], 403);
             }
 
             $request->validate([
@@ -734,15 +715,12 @@ class FollowUpController extends Controller
                 ], 404);
             }
 
-            // Security check for Sales Executive role
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $isOwner = ($followUp->user_id == $user->id);
-                if (!$isOwner) {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'You do not have permission to delete this follow-up record.',
-                    ], 403);
-                }
+            // Security check for Sales Executive & Sales Manager team
+            if (!$this->canAccessTeamRecord($user, $followUp->user_id, $followUp->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to delete this follow-up record.',
+                ], 403);
             }
 
             $followUp->update(['record_status' => 'deleted']);
@@ -788,15 +766,8 @@ class FollowUpController extends Controller
 
             $query = LeadFollowUp::query();
 
-            // Role-based Access Control
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $query->where(function ($q) use ($user) {
-                    $q->where('user_id', $user->id)
-                      ->orWhereHas('lead', function ($leadQuery) use ($user) {
-                          $leadQuery->where('assigned_to', $user->id);
-                      });
-                });
-            }
+            // Role-based Access Control (Sales Executive: self; Sales Manager: team)
+            $this->applyUserOrLeadScope($query, $user, 'user_id', 'lead', false);
 
             // Date Range on follow_up_date
             $startDate = $request->input('start_date') ?? $request->input('startDate') ?? $request->input('from_date');

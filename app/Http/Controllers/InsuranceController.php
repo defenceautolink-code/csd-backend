@@ -17,10 +17,28 @@ class InsuranceController extends Controller
      * Returns: deal_id, customer_name, customer_number, customer_city, model_variant, color, delivery_date, insurance_expire_date, reminder_date
      * Calculation: Expire Date = Delivery Date + 365 Days. Reminder Date = Expire Date - 15 Days (15 days before expiration).
      */
+    private function scopeInsuranceQuery($query, ?\App\Models\User $user)
+    {
+        if (!$user || (!$this->isSalesManagerRole($user) && !$this->isSalesExecutiveRole($user))) {
+            return $query;
+        }
+        $ids = $this->getScopedTeamUserIds($user, true);
+        $ids = !empty($ids) ? $ids : [-1];
+        return $query->where(function ($q) use ($ids) {
+            $q->whereIn('sales_executive_id', $ids)
+              ->orWhereIn('created_by', $ids)
+              ->orWhereHas('deal', fn ($dq) => $dq->withTrashed()->whereIn('sales_executive_id', $ids))
+              ->orWhereHas('lead', fn ($lq) => $lq->withTrashed()->whereIn('assigned_to', $ids));
+        });
+    }
+
     public function index(Request $request)
     {
         try {
-            $insurances = Insurance::with(['deal', 'renewalHistories'])->latest('id')->get();
+            $user = $this->currentAuthUser($request);
+            $insQuery = Insurance::with(['deal', 'renewalHistories'])->latest('id');
+            $this->scopeInsuranceQuery($insQuery, $user);
+            $insurances = $insQuery->get();
 
             $records = collect();
 
@@ -431,12 +449,20 @@ class InsuranceController extends Controller
     public function update(Request $request, $id)
     {
         try {
-            $insurance = Insurance::find($id);
+            $user = $this->currentAuthUser($request);
+            $insurance = Insurance::with(['deal', 'lead'])->find($id);
             if (!$insurance) {
                 return response()->json([
                     'status' => false,
                     'message' => 'Insurance record not found.',
                 ], 404);
+            }
+
+            if (!$this->canAccessTeamRecord($user, $insurance->sales_executive_id, $insurance->created_by, $insurance->deal?->sales_executive_id, $insurance->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to update this insurance record.',
+                ], 403);
             }
 
             $validated = $request->validate([
@@ -720,6 +746,7 @@ class InsuranceController extends Controller
     public function getInsuranceRecords(Request $request)
     {
         try {
+            $user = $this->currentAuthUser($request);
             $viewMode = strtolower((string) ($request->input('view') ?? $request->input('record_view') ?? 'active'));
             $isTrash = $viewMode === 'trash' || $request->boolean('trash');
 
@@ -728,6 +755,8 @@ class InsuranceController extends Controller
                 'lead' => fn ($q) => $q->withTrashed(),
                 'renewalHistories',
             ])->latest('id');
+
+            $this->scopeInsuranceQuery($query, $user);
 
             if ($isTrash) {
                 $query->onlyTrashed();
@@ -906,12 +935,20 @@ class InsuranceController extends Controller
     public function destroy(Request $request, $id)
     {
         try {
-            $insurance = Insurance::find($id);
+            $user = $this->currentAuthUser($request);
+            $insurance = Insurance::with(['deal', 'lead'])->find($id);
             if (!$insurance) {
                 return response()->json([
                     'status' => false,
                     'message' => 'Insurance record not found.',
                 ], 404);
+            }
+
+            if (!$this->canAccessTeamRecord($user, $insurance->sales_executive_id, $insurance->created_by, $insurance->deal?->sales_executive_id, $insurance->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to delete this insurance record.',
+                ], 403);
             }
 
             $insurance->delete();

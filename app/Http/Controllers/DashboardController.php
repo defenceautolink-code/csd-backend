@@ -44,9 +44,19 @@ class DashboardController extends Controller
                 return $this->accountantStats($request);
             }
 
-            // 1. KPI Cards (5 Primary Metrics for Dashboard)
-            $totalLeads = Lead::count();
-            $newLeads = Lead::where(function ($q) {
+            // Base queries (globally scoped for Super Admin; team-scoped for Sales Manager)
+            $leadBase = Lead::query();
+            $this->applyUserColumnScope($leadBase, 'assigned_to', $user);
+
+            $quotationBase = Quotation::query();
+            $this->applyUserOrLeadScope($quotationBase, $user, 'created_by');
+
+            $dealBase = Deal::query();
+            $this->applyUserOrLeadScope($dealBase, $user, ['sales_executive_id', 'created_by'], 'lead', false);
+
+            // 1. KPI Cards
+            $totalLeads = (clone $leadBase)->count();
+            $newLeads = (clone $leadBase)->where(function ($q) {
                 $q->where('status_name', 'like', '%New%')
                   ->orWhereNull('status_name')
                   ->orWhere('status_name', '');
@@ -57,8 +67,8 @@ class DashboardController extends Controller
             $startLastMonth = Carbon::now()->subMonth()->startOfMonth();
             $endLastMonth = Carbon::now()->subMonth()->endOfMonth();
 
-            $leadsThisMonth = Lead::where('created_at', '>=', $startThisMonth)->count();
-            $leadsLastMonth = Lead::whereBetween('created_at', [$startLastMonth, $endLastMonth])->count();
+            $leadsThisMonth = (clone $leadBase)->where('created_at', '>=', $startThisMonth)->count();
+            $leadsLastMonth = (clone $leadBase)->whereBetween('created_at', [$startLastMonth, $endLastMonth])->count();
             $leadGrowth = $leadsLastMonth > 0 
                 ? round((($leadsThisMonth - $leadsLastMonth) / $leadsLastMonth) * 100)
                 : ($leadsThisMonth > 0 ? 100 : 0);
@@ -67,6 +77,7 @@ class DashboardController extends Controller
             $followUpBase = LeadFollowUp::where(function ($q) {
                 $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
             });
+            $this->applyUserOrLeadScope($followUpBase, $user, 'user_id', 'lead', false);
 
             $latestFollowUpIds = (clone $followUpBase)
                 ->selectRaw('MAX(id) as latest_id')
@@ -118,22 +129,24 @@ class DashboardController extends Controller
             $totalFollowUp = $countInterested + $countQuotationReq + $countNegotiation + $countNotReachable;
 
             // 2) Total Quotation
-            $totalQuotation = Lead::where(function ($q) {
+            $totalQuotation = (clone $leadBase)->where(function ($q) {
                 $q->where('status_name', 'like', '%Quotation%')
                   ->orWhere('status_name', 'like', '%Quote%');
             })->count();
             if ($totalQuotation === 0) {
-                $totalQuotation = Quotation::count();
+                $totalQuotation = (clone $quotationBase)->count();
             }
 
-            // 3) Total Deal & Booking
-            $totalDealBooking = Lead::where(function ($q) {
+            // 3) Today & This Month Bookings + Total Deal & Booking
+            [$todayBookings, $monthBookings] = $this->computeBookingWindowCounts($dealBase);
+
+            $totalDealBooking = (clone $leadBase)->where(function ($q) {
                 $q->where('status_name', 'like', '%Deal%')
                   ->orWhere('status_name', 'like', '%Booking%')
                   ->orWhere('status_name', 'like', '%Won%');
             })->count();
             if ($totalDealBooking === 0) {
-                $totalDealBooking = Deal::where('deal_status', '!=', 'cancelled')
+                $totalDealBooking = (clone $dealBase)->where('deal_status', '!=', 'cancelled')
                     ->where(function ($q) {
                         $q->whereNull('discount_approval_status')
                           ->orWhere('discount_approval_status', '!=', 'pending');
@@ -142,35 +155,35 @@ class DashboardController extends Controller
             }
 
             // 4) Total Lost
-            $totalLost = Lead::where(function ($q) {
+            $totalLost = (clone $leadBase)->where(function ($q) {
                 $q->where('status_name', 'like', '%Lost%');
             })->count();
 
             // 5) Total Drop
-            $totalDrop = Lead::where(function ($q) {
+            $totalDrop = (clone $leadBase)->where(function ($q) {
                 $q->where('status_name', 'like', '%Drop%');
             })->count();
 
             // Additional supporting metrics
-            $activeQuotes = Quotation::whereNotIn('status', ['cancelled', 'rejected'])->count();
-            $confirmedDeals = Deal::whereNotIn('deal_status', ['cancelled', 'draft'])
+            $activeQuotes = (clone $quotationBase)->whereNotIn('status', ['cancelled', 'rejected'])->count();
+            $confirmedDeals = (clone $dealBase)->whereNotIn('deal_status', ['cancelled', 'draft'])
                 ->where(function ($q) {
                     $q->whereNull('discount_approval_status')
                       ->orWhere('discount_approval_status', '!=', 'pending');
                 })
                 ->count();
-            $pendingPayRaw = (float) Deal::where('deal_status', '!=', 'cancelled')
+            $pendingPayRaw = (float) (clone $dealBase)->where('deal_status', '!=', 'cancelled')
                 ->where(function ($q) {
                     $q->whereNull('discount_approval_status')
                       ->orWhere('discount_approval_status', '!=', 'pending');
                 })
                 ->sum('balance_due');
             $pendingPayFormatted = $this->formatCurrencyLakhs($pendingPayRaw);
-            $inProcessDeals = Deal::whereIn('deal_status', [
+            $inProcessDeals = (clone $dealBase)->whereIn('deal_status', [
                 'booking_confirmed', 'booked', 'in_process', 'allotted', 'pdi_pending', 'pdi_cleared', 'in_transit', 'ready_for_delivery'
             ])->count();
-            $deliveriesCount = Deal::where('deal_status', 'delivered')->count();
-            $grossValueRaw = (float) Deal::where('deal_status', '!=', 'cancelled')
+            $deliveriesCount = (clone $dealBase)->where('deal_status', 'delivered')->count();
+            $grossValueRaw = (float) (clone $dealBase)->where('deal_status', '!=', 'cancelled')
                 ->where(function ($q) {
                     $q->whereNull('discount_approval_status')
                       ->orWhere('discount_approval_status', '!=', 'pending');
@@ -179,19 +192,19 @@ class DashboardController extends Controller
             $grossValueFormatted = $this->formatCurrencyLakhs($grossValueRaw);
 
             // Backward compatibility pipeline counts
-            $pipelineLead = Lead::where(function ($q) {
+            $pipelineLead = (clone $leadBase)->where(function ($q) {
                 $q->whereNull('status_name')
                   ->orWhere('status_name', 'like', '%Lead%')
                   ->orWhere('status_name', 'like', '%New%');
             })->count();
             $pipelineFollowUp = $totalFollowUp;
-            $pipelineQuotation = Quotation::count();
+            $pipelineQuotation = (clone $quotationBase)->count();
             $pipelineNegotiation = $countNegotiation;
             $pipelineBooking = $totalDealBooking;
             $pipelineDelivered = $deliveriesCount;
 
             // 3. Upcoming Deliveries (from active deals)
-            $dealsQuery = Deal::where('deal_status', '!=', 'cancelled')
+            $dealsQuery = (clone $dealBase)->where('deal_status', '!=', 'cancelled')
                 ->where(function ($q) {
                     $q->whereNull('discount_approval_status')
                       ->orWhere('discount_approval_status', '!=', 'pending');
@@ -241,8 +254,9 @@ class DashboardController extends Controller
             });
 
             // 4. Live Recent Activities (from activity_logs table)
-            $recentActivities = ActivityLog::with(['user:id,name'])
-                ->latest('id')
+            $activityQuery = ActivityLog::with(['user:id,name'])->latest('id');
+            $this->applyUserColumnScope($activityQuery, 'user_id', $user);
+            $recentActivities = $activityQuery
                 ->limit(5)
                 ->get()
                 ->map(function ($log) {
@@ -281,6 +295,8 @@ class DashboardController extends Controller
                         'lead_growth' => ($leadGrowth >= 0 ? "↑ {$leadGrowth}%" : "↓ " . abs($leadGrowth) . "%"),
                         'total_follow_up' => $totalFollowUp,
                         'in_follow_up' => $totalFollowUp,
+                        'today_bookings' => $todayBookings,
+                        'month_bookings' => $monthBookings,
                         'total_quotation' => $totalQuotation,
                         'total_deal_booking' => $totalDealBooking,
                         'total_lost' => $totalLost,
@@ -462,6 +478,8 @@ class DashboardController extends Controller
             }
 
             // Total Deal & Booking
+            [$todayBookings, $monthBookings] = $this->computeBookingWindowCounts($dealQuery);
+
             $totalDealBooking = (clone $leadQuery)->where(function ($q) {
                 $q->where('status_name', 'like', '%Deal%')
                   ->orWhere('status_name', 'like', '%Booking%')
@@ -623,6 +641,8 @@ class DashboardController extends Controller
                         'new_leads' => $newLeads,
                         'lead_growth' => ($leadGrowth >= 0 ? "↑ {$leadGrowth}%" : "↓ " . abs($leadGrowth) . "%"),
                         'total_follow_up' => $totalFollowUp,
+                        'today_bookings' => $todayBookings,
+                        'month_bookings' => $monthBookings,
                         'total_quotation' => $totalQuotation,
                         'total_deal_booking' => $totalDealBooking,
                         'total_lost' => $totalLost,
@@ -714,7 +734,9 @@ class DashboardController extends Controller
                 $totalQuotation = Quotation::count();
             }
 
-            // 3) Total Deal & Booking
+            // 3) Today & This Month Bookings + Total Deal & Booking
+            [$todayBookings, $monthBookings] = $this->computeBookingWindowCounts(Deal::query());
+
             $totalDealBooking = Lead::where(function ($q) {
                 $q->where('status_name', 'like', '%Deal%')
                   ->orWhere('status_name', 'like', '%Booking%')
@@ -882,6 +904,8 @@ class DashboardController extends Controller
                         'new_leads' => $newLeads,
                         'lead_growth' => ($leadGrowth >= 0 ? "↑ {$leadGrowth}%" : "↓ " . abs($leadGrowth) . "%"),
                         'total_follow_up' => $totalFollowUp,
+                        'today_bookings' => $todayBookings,
+                        'month_bookings' => $monthBookings,
                         'total_quotation' => $totalQuotation,
                         'total_deal_booking' => $totalDealBooking,
                         'total_lost' => $totalLost,
@@ -1069,6 +1093,38 @@ class DashboardController extends Controller
                 'message' => $e->getMessage() ?: 'An error occurred while fetching accountant dashboard statistics.',
             ], 500);
         }
+    }
+
+    /**
+     * Compute Today's Bookings and This Month's Bookings from a scoped Deal query
+     */
+    private function computeBookingWindowCounts($dealQuery): array
+    {
+        $todayStr = Carbon::today()->toDateString();
+        $monthStartStr = Carbon::now()->startOfMonth()->toDateString();
+        $monthEndStr = Carbon::now()->endOfMonth()->toDateString();
+
+        $activeBase = (clone $dealQuery)->where('deal_status', '!=', 'cancelled');
+
+        $todayBookings = (clone $activeBase)->where(function ($q) use ($todayStr) {
+            $q->whereDate('booking_date', $todayStr)
+              ->orWhere(function ($sq) use ($todayStr) {
+                  $sq->whereNull('booking_date')->whereDate('created_at', $todayStr);
+              });
+        })->count();
+
+        $monthBookings = (clone $activeBase)->where(function ($q) use ($monthStartStr, $monthEndStr) {
+            $q->where(function ($dq) use ($monthStartStr, $monthEndStr) {
+                $dq->whereDate('booking_date', '>=', $monthStartStr)
+                   ->whereDate('booking_date', '<=', $monthEndStr);
+            })->orWhere(function ($sq) use ($monthStartStr, $monthEndStr) {
+                $sq->whereNull('booking_date')
+                   ->whereDate('created_at', '>=', $monthStartStr)
+                   ->whereDate('created_at', '<=', $monthEndStr);
+            });
+        })->count();
+
+        return [$todayBookings, $monthBookings];
     }
 
     /**

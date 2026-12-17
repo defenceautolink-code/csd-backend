@@ -17,10 +17,13 @@ class ExpenseController extends Controller
     public function index(Request $request)
     {
         try {
+            $user = $this->currentAuthUser($request);
             $query = Expense::with([
                 'category:id,name,status',
                 'creator:id,name,role',
             ]);
+
+            $this->applyUserColumnScope($query, 'created_by', $user);
 
             // Filter by Category
             if ($request->filled('category_id')) {
@@ -168,6 +171,7 @@ class ExpenseController extends Controller
     public function show($id)
     {
         try {
+            $user = $this->currentAuthUser();
             $expense = Expense::with([
                 'category',
                 'creator:id,name,role',
@@ -178,6 +182,13 @@ class ExpenseController extends Controller
                     'status' => false,
                     'message' => 'Expense not found',
                 ], 404);
+            }
+
+            if (!$this->canAccessTeamRecord($user, $expense->created_by)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to view this expense.',
+                ], 403);
             }
 
             return response()->json([
@@ -200,6 +211,7 @@ class ExpenseController extends Controller
     public function update(Request $request, $id)
     {
         try {
+            $user = $this->currentAuthUser($request);
             $expense = Expense::find($id);
 
             if (!$expense) {
@@ -207,6 +219,13 @@ class ExpenseController extends Controller
                     'status' => false,
                     'message' => 'Expense not found',
                 ], 404);
+            }
+
+            if (!$this->canAccessTeamRecord($user, $expense->created_by)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to update this expense.',
+                ], 403);
             }
 
             $validated = $request->validate([
@@ -261,6 +280,7 @@ class ExpenseController extends Controller
     public function destroy($id)
     {
         try {
+            $user = $this->currentAuthUser();
             $expense = Expense::find($id);
 
             if (!$expense) {
@@ -268,6 +288,13 @@ class ExpenseController extends Controller
                     'status' => false,
                     'message' => 'Expense not found',
                 ], 404);
+            }
+
+            if (!$this->canAccessTeamRecord($user, $expense->created_by)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to delete this expense.',
+                ], 403);
             }
 
             // Delete attachment file from storage if exists
@@ -297,16 +324,20 @@ class ExpenseController extends Controller
     public function stats(Request $request)
     {
         try {
+            $user = $this->currentAuthUser($request);
             $today = now()->format('Y-m-d');
             $thisMonthStart = now()->startOfMonth()->format('Y-m-d');
 
-            $totalExpensesOverall = (float) Expense::sum('amount');
-            $totalExpensesToday = (float) Expense::whereDate('expense_date', $today)->sum('amount');
-            $totalExpensesThisMonth = (float) Expense::whereDate('expense_date', '>=', $thisMonthStart)->sum('amount');
-            $totalCount = Expense::count();
+            $base = Expense::query();
+            $this->applyUserColumnScope($base, 'expenses.created_by', $user);
+
+            $totalExpensesOverall = (float) (clone $base)->sum('amount');
+            $totalExpensesToday = (float) (clone $base)->whereDate('expense_date', $today)->sum('amount');
+            $totalExpensesThisMonth = (float) (clone $base)->whereDate('expense_date', '>=', $thisMonthStart)->sum('amount');
+            $totalCount = (clone $base)->count();
 
             // Breakdown by Category
-            $categoryBreakdown = Expense::join('expense_categories', 'expenses.category_id', '=', 'expense_categories.id')
+            $categoryBreakdown = (clone $base)->join('expense_categories', 'expenses.category_id', '=', 'expense_categories.id')
                 ->select(
                     'expense_categories.id as category_id',
                     'expense_categories.name as category_name',
@@ -318,7 +349,7 @@ class ExpenseController extends Controller
                 ->get();
 
             // Breakdown by Payment Method
-            $paymentMethodBreakdown = Expense::select(
+            $paymentMethodBreakdown = (clone $base)->select(
                     'payment_method',
                     DB::raw('count(*) as count'),
                     DB::raw('sum(amount) as total_amount')
@@ -328,7 +359,7 @@ class ExpenseController extends Controller
                 ->get();
 
             // Breakdown by Status
-            $statusBreakdown = Expense::select(
+            $statusBreakdown = (clone $base)->select(
                     'status',
                     DB::raw('count(*) as count'),
                     DB::raw('sum(amount) as total_amount')

@@ -11,6 +11,23 @@ use Illuminate\Support\Facades\Storage;
 
 class DealPaymentController extends Controller
 {
+    private function scopePaymentsToUser($query, ?\App\Models\User $user)
+    {
+        if (!$user || (!$this->isSalesManagerRole($user) && !$this->isSalesExecutiveRole($user))) {
+            return $query;
+        }
+        $ids = $this->getScopedTeamUserIds($user, true);
+        $ids = !empty($ids) ? $ids : [-1];
+        return $query->where(function ($q) use ($ids) {
+            $q->whereIn('recorded_by', $ids)
+              ->orWhereHas('deal', function ($dq) use ($ids) {
+                  $dq->whereIn('sales_executive_id', $ids)
+                     ->orWhereIn('created_by', $ids)
+                     ->orWhereHas('lead', fn ($lq) => $lq->withTrashed()->whereIn('assigned_to', $ids));
+              });
+        });
+    }
+
     /**
      * Display a listing of payment receipts with filters & search
      */
@@ -25,6 +42,8 @@ class DealPaymentController extends Controller
                 'recordedBy:id,name,role',
                 'verifiedBy:id,name,role',
             ]);
+
+            $this->scopePaymentsToUser($query, $user);
 
             // Filter by Deal ID
             if ($request->filled('deal_id')) {
@@ -154,13 +173,21 @@ class DealPaymentController extends Controller
     public function getByDeal($deal_id)
     {
         try {
-            $deal = Deal::find($deal_id);
+            $user = $this->currentAuthUser();
+            $deal = Deal::with('lead')->find($deal_id);
 
             if (!$deal) {
                 return response()->json([
                     'status' => false,
                     'message' => 'Deal not found',
                 ], 404);
+            }
+
+            if (!$this->canAccessTeamRecord($user, $deal->sales_executive_id, $deal->created_by, $deal->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to view payments for this deal.',
+                ], 403);
             }
 
             $deal->recalculateFinancials();
@@ -210,13 +237,16 @@ class DealPaymentController extends Controller
     public function getPendingClearances(Request $request)
     {
         try {
-            $payments = DealPayment::with([
+            $user = $this->currentAuthUser($request);
+            $query = DealPayment::with([
                 'deal:id,deal_number,customer_name,customer_phone,model_variant,net_amount,total_paid,balance_due',
                 'recordedBy:id,name,role',
             ])
-            ->where('status', 'pending')
-            ->latest('id')
-            ->get();
+            ->where('status', 'pending');
+
+            $this->scopePaymentsToUser($query, $user);
+
+            $payments = $query->latest('id')->get();
 
             return response()->json([
                 'status' => true,
@@ -630,24 +660,28 @@ class DealPaymentController extends Controller
     public function stats(Request $request)
     {
         try {
+            $user = $this->currentAuthUser($request);
             $today = now()->format('Y-m-d');
             $thisMonthStart = now()->startOfMonth()->format('Y-m-d');
 
-            $totalClearedOverall = (float) DealPayment::where('status', 'cleared')->sum('amount');
-            $clearedToday = (float) DealPayment::where('status', 'cleared')->whereDate('payment_date', $today)->sum('amount');
-            $clearedThisMonth = (float) DealPayment::where('status', 'cleared')->whereDate('payment_date', '>=', $thisMonthStart)->sum('amount');
+            $clearedBase = $this->scopePaymentsToUser(DealPayment::where('status', 'cleared'), $user);
+            $pendingBase = $this->scopePaymentsToUser(DealPayment::where('status', 'pending'), $user);
 
-            $pendingClearancesCount = DealPayment::where('status', 'pending')->count();
-            $pendingClearancesAmount = (float) DealPayment::where('status', 'pending')->sum('amount');
+            $totalClearedOverall = (float) (clone $clearedBase)->sum('amount');
+            $clearedToday = (float) (clone $clearedBase)->whereDate('payment_date', $today)->sum('amount');
+            $clearedThisMonth = (float) (clone $clearedBase)->whereDate('payment_date', '>=', $thisMonthStart)->sum('amount');
+
+            $pendingClearancesCount = (clone $pendingBase)->count();
+            $pendingClearancesAmount = (float) (clone $pendingBase)->sum('amount');
 
             // Payment mode breakdown
-            $modeBreakdown = DealPayment::where('status', 'cleared')
+            $modeBreakdown = (clone $clearedBase)
                 ->select('payment_mode', DB::raw('count(*) as count'), DB::raw('sum(amount) as total_amount'))
                 ->groupBy('payment_mode')
                 ->get();
 
             // Payment type breakdown
-            $typeBreakdown = DealPayment::where('status', 'cleared')
+            $typeBreakdown = (clone $clearedBase)
                 ->select('payment_type', DB::raw('count(*) as count'), DB::raw('sum(amount) as total_amount'))
                 ->groupBy('payment_type')
                 ->get();
@@ -680,20 +714,25 @@ class DealPaymentController extends Controller
     public function invoiceStats(Request $request)
     {
         try {
-            $totalDeals = Deal::count();
-            $totalDealVolume = (float) Deal::sum('net_amount');
+            $user = $this->currentAuthUser($request);
+            $dealBase = Deal::query();
+            $this->applyUserOrLeadScope($dealBase, $user, ['sales_executive_id', 'created_by'], 'lead', false);
+
+            $totalDeals = (clone $dealBase)->count();
+            $totalDealVolume = (float) (clone $dealBase)->sum('net_amount');
             if ($totalDealVolume == 0) {
-                $totalDealVolume = (float) Deal::sum('total_amount');
+                $totalDealVolume = (float) (clone $dealBase)->sum('total_amount');
             }
 
-            $totalCollected = (float) DealPayment::where('status', '!=', 'rejected')->sum('amount');
+            $paymentBase = $this->scopePaymentsToUser(DealPayment::where('status', '!=', 'rejected'), $user);
+            $totalCollected = (float) (clone $paymentBase)->sum('amount');
             $totalPending = max(0.0, $totalDealVolume - $totalCollected);
-            $totalInvoicesCount = DealPayment::where('status', '!=', 'rejected')
+            $totalInvoicesCount = (clone $paymentBase)
                 ->whereNotNull('invoice_no')
                 ->where('invoice_no', '!=', '')
                 ->count();
             if ($totalInvoicesCount == 0) {
-                $totalInvoicesCount = DealPayment::where('status', '!=', 'rejected')->count();
+                $totalInvoicesCount = (clone $paymentBase)->count();
             }
 
             return response()->json([

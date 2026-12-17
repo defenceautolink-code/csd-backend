@@ -56,8 +56,11 @@ class CallRecordingController extends Controller
 
             if (!$isManager && $user) {
                 $query->where('user_id', $user->id);
-            } elseif ($request->filled('user_id')) {
-                $query->where('user_id', $request->user_id);
+            } else {
+                $this->applyUserColumnScope($query, 'user_id', $user);
+                if ($request->filled('user_id')) {
+                    $query->where('user_id', $request->user_id);
+                }
             }
 
             if ($isManager && $request->filled('role') && $request->role !== 'all') {
@@ -313,6 +316,8 @@ class CallRecordingController extends Controller
                     ]);
                 });
 
+            $this->applyUserColumnScope($staffUsersQuery, 'id', $user);
+
             if ($request->filled('role') && $request->role !== 'all') {
                 $roleFilter = strtolower(str_replace([' ', '-'], '_', trim((string) $request->role)));
                 if ($roleFilter === 'sales_executive') {
@@ -416,12 +421,18 @@ class CallRecordingController extends Controller
                     ->where(function ($q) {
                         $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
                     });
+                if ($this->isSalesManagerRole($user)) {
+                    $allFuDatesQuery->whereIn('user_id', !empty($staffIds) ? $staffIds : [-1]);
+                }
                 $applyFollowUpDate($allFuDatesQuery);
                 $allFuDates = $allFuDatesQuery
                     ->selectRaw('DISTINCT DATE(follow_up_date) as day_date')
                     ->pluck('day_date');
 
                 $allRecDatesQuery = CallRecording::query();
+                if ($this->isSalesManagerRole($user)) {
+                    $allRecDatesQuery->whereIn('user_id', !empty($staffIds) ? $staffIds : [-1]);
+                }
                 $applyRecordingDate($allRecDatesQuery);
                 $allRecDates = $allRecDatesQuery
                     ->selectRaw('DISTINCT DATE(recording_date) as day_date')
@@ -549,7 +560,10 @@ class CallRecordingController extends Controller
     {
         try {
             $authUser = $this->resolveAuthUser($request);
-            if (!$this->isAdminOrManager($authUser) && (int) $authUser?->id !== (int) $userId) {
+            if (
+                (!$this->isAdminOrManager($authUser) && (int) $authUser?->id !== (int) $userId)
+                || ($this->isSalesManagerRole($authUser) && !$this->canAccessTeamRecord($authUser, (int) $userId))
+            ) {
                 return response()->json([
                     'status' => false,
                     'message' => 'Unauthorized to view this staff detail.',
@@ -759,7 +773,10 @@ class CallRecordingController extends Controller
                 return response()->json(['status' => false, 'message' => 'Recording not found.'], 404);
             }
 
-            if (!$this->isAdminOrManager($user) && (int) $recording->user_id !== (int) $user?->id) {
+            if (
+                (!$this->isAdminOrManager($user) && (int) $recording->user_id !== (int) $user?->id)
+                || ($this->isSalesManagerRole($user) && !$this->canAccessTeamRecord($user, $recording->user_id))
+            ) {
                 return response()->json(['status' => false, 'message' => 'Unauthorized to access this recording.'], 403);
             }
 
@@ -806,6 +823,13 @@ class CallRecordingController extends Controller
             $recording = CallRecording::find($id);
             if (!$recording) {
                 return response()->json(['status' => false, 'message' => 'Recording not found.'], 404);
+            }
+
+            if ($this->isSalesManagerRole($user) && !$this->canAccessTeamRecord($user, $recording->user_id)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Unauthorized to review recordings outside your team.',
+                ], 403);
             }
 
             $validated = $request->validate([
@@ -858,7 +882,10 @@ class CallRecordingController extends Controller
             $isManager = $this->isAdminOrManager($user);
             $isOwner = (int) $recording->user_id === (int) $user?->id;
 
-            if (!$isManager && !$isOwner) {
+            if (
+                (!$isManager && !$isOwner)
+                || ($this->isSalesManagerRole($user) && !$this->canAccessTeamRecord($user, $recording->user_id))
+            ) {
                 return response()->json(['status' => false, 'message' => 'Unauthorized to delete this recording.'], 403);
             }
 
@@ -915,6 +942,7 @@ class CallRecordingController extends Controller
                          ->whereDate('created_at', '<', $cutoffDate);
                   });
             });
+            $this->applyUserColumnScope($query, 'user_id', $user);
 
             if ($request->boolean('dry_run')) {
                 $count = (clone $query)->count();

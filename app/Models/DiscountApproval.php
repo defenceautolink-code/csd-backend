@@ -16,7 +16,9 @@ class DiscountApproval extends Model
         'deal_id',
         'follow_up_id',
         'requested_by',
+        'sales_manager_id',
         'action_by',
+        'manager_action_by',
         'discount_amount',
         'cash_discount',
         'accessories_discount',
@@ -24,8 +26,11 @@ class DiscountApproval extends Model
         'proposed_price',
         'reason',
         'status',
+        'approval_stage',
         'remarks',
+        'manager_remarks',
         'action_at',
+        'manager_action_at',
     ];
 
     protected $casts = [
@@ -35,6 +40,7 @@ class DiscountApproval extends Model
         'other_discount' => 'float',
         'proposed_price' => 'float',
         'action_at' => 'datetime',
+        'manager_action_at' => 'datetime',
     ];
 
     /**
@@ -67,6 +73,22 @@ class DiscountApproval extends Model
     public function requestedByUser()
     {
         return $this->belongsTo(User::class, 'requested_by');
+    }
+
+    /**
+     * Relationship: Assigned Sales Manager who approves Level-1 discount requests
+     */
+    public function salesManager()
+    {
+        return $this->belongsTo(User::class, 'sales_manager_id');
+    }
+
+    /**
+     * Relationship: Sales Manager user who took Level-1 action
+     */
+    public function managerActionByUser()
+    {
+        return $this->belongsTo(User::class, 'manager_action_by');
     }
 
     /**

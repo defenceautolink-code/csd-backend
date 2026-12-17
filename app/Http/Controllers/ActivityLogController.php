@@ -16,7 +16,9 @@ class ActivityLogController extends Controller
     public function index(Request $request)
     {
         try {
+            $authUser = $this->currentAuthUser($request);
             $query = ActivityLog::with(['user:id,name,email,phone,role'])->orderBy('id', 'desc');
+            $this->applyUserColumnScope($query, 'user_id', $authUser);
 
             // 1. Search Query (Module, Action, Detail, IP Address, or User Name/Phone/ID)
             if ($request->filled('search')) {

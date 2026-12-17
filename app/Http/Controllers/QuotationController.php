@@ -33,15 +33,12 @@ class QuotationController extends Controller
                 ], 404);
             }
 
-            // Permission check for Sales Executive
-            if ($user && $user->role === 'Sales Executive') {
-                $isAssigned = ($lead->assigned_to == $user->id);
-                if (!$isAssigned) {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'You do not have permission to access quotations for this lead.',
-                    ], 403);
-                }
+            // Permission check for Sales Executive & Sales Manager team
+            if (!$this->canAccessTeamRecord($user, $lead->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to access quotations for this lead.',
+                ], 403);
             }
 
             $address = trim(implode(', ', array_filter([$lead->city, $lead->state])));
@@ -113,15 +110,12 @@ class QuotationController extends Controller
                 ], 404);
             }
 
-            // Permission check for Sales Executive
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $isAssigned = ($lead->assigned_to == $user->id);
-                if (!$isAssigned) {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'You do not have permission to access quotations for this lead.',
-                    ], 403);
-                }
+            // Permission check for Sales Executive & Sales Manager team
+            if (!$this->canAccessTeamRecord($user, $lead->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to access quotations for this lead.',
+                ], 403);
             }
 
             $address = trim(implode(', ', array_filter([$lead->city, $lead->state])));
@@ -233,15 +227,8 @@ class QuotationController extends Controller
             }
 
 
-            // Scoping for Sales Executive (strict user ID match)
-            if ($user && $user->role === 'Sales Executive') {
-                $query->where(function ($q) use ($user) {
-                    $q->where('created_by', $user->id)
-                      ->orWhereHas('lead', function ($leadQuery) use ($user) {
-                          $leadQuery->withTrashed()->where('assigned_to', $user->id);
-                      });
-                });
-            }
+            // Scoping for Sales Executive & Sales Manager team
+            $this->applyUserOrLeadScope($query, $user, 'created_by');
 
             // Search Filter
             if ($request->filled('search')) {
@@ -343,17 +330,14 @@ class QuotationController extends Controller
                 'items.*.tax' => 'nullable|numeric|min:0',
             ]);
 
-            // Permission check if lead is specified by Sales Executive
-            if ($user && $user->role === 'Sales Executive' && !empty($validated['lead_id'])) {
+            // Permission check if lead is specified by Sales Executive or Sales Manager
+            if (!empty($validated['lead_id'])) {
                 $lead = Lead::find($validated['lead_id']);
-                if ($lead) {
-                    $isAssigned = ($lead->assigned_to == $user->id);
-                    if (!$isAssigned) {
-                        return response()->json([
-                            'status' => false,
-                            'message' => 'You do not have permission to create a quotation for this lead.',
-                        ], 403);
-                    }
+                if ($lead && !$this->canAccessTeamRecord($user, $lead->assigned_to)) {
+                    return response()->json([
+                        'status' => false,
+                        'message' => 'You do not have permission to create a quotation for this lead.',
+                    ], 403);
                 }
             }
 
@@ -477,16 +461,12 @@ class QuotationController extends Controller
                 ], 404);
             }
 
-            // Permission check for Sales Executive
-            if ($user && $user->role === 'Sales Executive') {
-                $hasAccess = ($quotation->created_by == $user->id) ||
-                    ($quotation->lead && $quotation->lead->assigned_to == $user->id);
-                if (!$hasAccess) {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'You do not have permission to view this quotation.',
-                    ], 403);
-                }
+            // Permission check for Sales Executive & Sales Manager team
+            if (!$this->canAccessTeamRecord($user, $quotation->created_by, $quotation->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to view this quotation.',
+                ], 403);
             }
 
             return response()->json([
@@ -520,16 +500,12 @@ class QuotationController extends Controller
                 ], 404);
             }
 
-            // Permission check for Sales Executive
-            if ($user && $user->role === 'Sales Executive') {
-                $hasAccess = ($quotation->created_by == $user->id) ||
-                    ($quotation->lead && $quotation->lead->assigned_to == $user->id);
-                if (!$hasAccess) {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'You do not have permission to modify this quotation.',
-                    ], 403);
-                }
+            // Permission check for Sales Executive & Sales Manager team
+            if (!$this->canAccessTeamRecord($user, $quotation->created_by, $quotation->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to modify this quotation.',
+                ], 403);
             }
 
             $validated = $request->validate([
@@ -629,16 +605,12 @@ class QuotationController extends Controller
                 ], 404);
             }
 
-            // Permission check for Sales Executive
-            if ($user && $user->role === 'Sales Executive') {
-                $hasAccess = ($quotation->created_by == $user->id) ||
-                    ($quotation->lead && $quotation->lead->assigned_to == $user->id);
-                if (!$hasAccess) {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'You do not have permission to delete this quotation.',
-                    ], 403);
-                }
+            // Permission check for Sales Executive & Sales Manager team
+            if (!$this->canAccessTeamRecord($user, $quotation->created_by, $quotation->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to delete this quotation.',
+                ], 403);
             }
 
             $quotation->update(['record_status' => 'deleted']);
@@ -674,16 +646,12 @@ class QuotationController extends Controller
                 ], 404);
             }
 
-            // Permission check for Sales Executive
-            if ($user && $user->role === 'Sales Executive') {
-                $hasAccess = ($quotation->created_by == $user->id) ||
-                    ($quotation->lead && $quotation->lead->assigned_to == $user->id);
-                if (!$hasAccess) {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'You do not have permission to send this quotation.',
-                    ], 403);
-                }
+            // Permission check for Sales Executive & Sales Manager team
+            if (!$this->canAccessTeamRecord($user, $quotation->created_by, $quotation->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to send this quotation.',
+                ], 403);
             }
 
             $recipientEmail = trim($request->input('recipient_email', $quotation->customer_email));
@@ -785,16 +753,12 @@ class QuotationController extends Controller
                 ], 404);
             }
 
-            // Permission check for Sales Executive
-            if ($user && $user->role === 'Sales Executive') {
-                $hasAccess = ($quotation->created_by == $user->id) ||
-                    ($quotation->lead && $quotation->lead->assigned_to == $user->id);
-                if (!$hasAccess) {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'You do not have permission to access this quotation.',
-                    ], 403);
-                }
+            // Permission check for Sales Executive & Sales Manager team
+            if (!$this->canAccessTeamRecord($user, $quotation->created_by, $quotation->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to access this quotation.',
+                ], 403);
             }
 
             $pdf = Pdf::loadView('pdf.quotation', ['quotation' => $quotation]);

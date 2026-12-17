@@ -20,6 +20,7 @@ class User extends Authenticatable
         'password',
         'profile_photo',
         'role',
+        'sales_manager_id',
         'status',
     ];
 
@@ -66,6 +67,22 @@ class User extends Authenticatable
     public function recordedPayments()
     {
         return $this->hasMany(DealPayment::class, 'recorded_by');
+    }
+
+    /**
+     * Relationship: Assigned Sales Manager (for Sales Executive users)
+     */
+    public function salesManager()
+    {
+        return $this->belongsTo(User::class, 'sales_manager_id');
+    }
+
+    /**
+     * Relationship: Sales Executives belonging to this Sales Manager's team
+     */
+    public function teamExecutives()
+    {
+        return $this->hasMany(User::class, 'sales_manager_id');
     }
 
     /**

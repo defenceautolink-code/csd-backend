@@ -42,14 +42,15 @@ class ReportController extends Controller
             // 2. Base Scoped Queries
             $leadQuery = Lead::query();
             $dealQuery = Deal::query();
+
+            $this->applyUserColumnScope($leadQuery, 'assigned_to', $user);
+            $this->applyUserOrLeadScope($dealQuery, $user, ['sales_executive_id', 'created_by'], 'lead', false);
             $followUpQuery = LeadFollowUp::query();
 
-            // Role Scoping for Sales Executive (strict user ID match)
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $leadQuery->where('assigned_to', $user->id);
-                $dealQuery->where('sales_executive_id', $user->id);
-                $followUpQuery->where('user_id', $user->id);
-            }
+            // Role Scoping for Sales Executive & Sales Manager team
+            $this->applyUserColumnScope($leadQuery, 'assigned_to', $user);
+            $this->applyUserOrLeadScope($dealQuery, $user, ['sales_executive_id', 'created_by'], 'lead', false);
+            $this->applyUserColumnScope($followUpQuery, 'user_id', $user);
 
             // Additional Optional Filters
             if ($request->filled('brand_id')) {
@@ -92,10 +93,10 @@ class ReportController extends Controller
             $salesFunnel = $this->calculateConversionFunnel($leadQuery, $followUpQuery);
 
             // SECTION 3: LEAD SOURCE ATTRIBUTION
-            $sourceAttribution = $this->calculateSourceAttribution($leadQuery, $startDate, $endDate);
+            $sourceAttribution = $this->calculateSourceAttribution($leadQuery, $startDate, $endDate, $user);
 
             // SECTION 4: SALES EXECUTIVE PERFORMANCE LEADERBOARD
-            $executiveLeaderboard = $this->calculateExecutiveLeaderboard($startDate, $endDate, $request->input('role'));
+            $executiveLeaderboard = $this->calculateExecutiveLeaderboard($startDate, $endDate, $request->input('role'), $user);
 
             return response()->json([
                 'status' => true,
@@ -141,6 +142,9 @@ class ReportController extends Controller
             $leadQuery = Lead::query();
             $dealQuery = Deal::query();
 
+            $this->applyUserColumnScope($leadQuery, 'assigned_to', $user);
+            $this->applyUserOrLeadScope($dealQuery, $user, ['sales_executive_id', 'created_by'], 'lead', false);
+
             if ($startDate) {
                 $leadQuery->whereDate('created_at', '>=', $startDate);
                 $dealQuery->whereDate('booking_date', '>=', $startDate);
@@ -176,8 +180,12 @@ class ReportController extends Controller
             $startDate = $dateParams['start_date'];
             $endDate = $dateParams['end_date'];
 
+            $user = $this->currentAuthUser($request);
             $leadQuery = Lead::query();
             $followUpQuery = LeadFollowUp::query();
+
+            $this->applyUserColumnScope($leadQuery, 'assigned_to', $user);
+            $this->applyUserColumnScope($followUpQuery, 'user_id', $user);
 
             if ($startDate) {
                 $leadQuery->whereDate('created_at', '>=', $startDate);
@@ -214,7 +222,9 @@ class ReportController extends Controller
             $startDate = $dateParams['start_date'];
             $endDate = $dateParams['end_date'];
 
+            $user = $this->currentAuthUser($request);
             $leadQuery = Lead::query();
+            $this->applyUserColumnScope($leadQuery, 'assigned_to', $user);
             if ($startDate) {
                 $leadQuery->whereDate('created_at', '>=', $startDate);
             }
@@ -222,7 +232,7 @@ class ReportController extends Controller
                 $leadQuery->whereDate('created_at', '<=', $endDate);
             }
 
-            $sources = $this->calculateSourceAttribution($leadQuery, $startDate, $endDate);
+            $sources = $this->calculateSourceAttribution($leadQuery, $startDate, $endDate, $user);
 
             return response()->json([
                 'status' => true,
@@ -248,7 +258,8 @@ class ReportController extends Controller
             $startDate = $dateParams['start_date'];
             $endDate = $dateParams['end_date'];
 
-            $leaderboard = $this->calculateExecutiveLeaderboard($startDate, $endDate, $request->input('role'));
+            $user = $this->currentAuthUser($request);
+            $leaderboard = $this->calculateExecutiveLeaderboard($startDate, $endDate, $request->input('role'), $user);
 
             return response()->json([
                 'status' => true,
@@ -307,10 +318,8 @@ class ReportController extends Controller
         $prevDealQuery = Deal::query()->where('deal_status', '!=', 'cancelled');
         $prevLeadQuery = Lead::query();
 
-        if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-            $prevDealQuery->where('sales_executive_id', $user->id);
-            $prevLeadQuery->where('assigned_to', $user->id);
-        }
+        $this->applyUserOrLeadScope($prevDealQuery, $user, ['sales_executive_id', 'created_by'], 'lead', false);
+        $this->applyUserColumnScope($prevLeadQuery, 'assigned_to', $user);
 
         if ($prevStartDate && $prevEndDate) {
             $prevDealQuery->whereDate('booking_date', '>=', $prevStartDate)->whereDate('booking_date', '<=', $prevEndDate);
@@ -426,7 +435,7 @@ class ReportController extends Controller
     /**
      * Calculate Lead Source Attribution
      */
-    private function calculateSourceAttribution($leadQuery, $startDate, $endDate)
+    private function calculateSourceAttribution($leadQuery, $startDate, $endDate, $user = null)
     {
         $dbSources = LeadSource::where('status', 'Active')->get();
         $sourceAttributions = [];
@@ -444,6 +453,7 @@ class ReportController extends Controller
                     $lqSub->where('source_id', $source->id)
                           ->orWhere('source_name', 'like', '%' . $source->title . '%');
                 });
+            $this->applyUserOrLeadScope($wonDealsQuery, $user, ['sales_executive_id', 'created_by'], 'lead', false);
 
             if ($startDate) {
                 $wonDealsQuery->whereDate('booking_date', '>=', $startDate);
@@ -476,9 +486,10 @@ class ReportController extends Controller
     /**
      * Calculate Sales Executive Performance Leaderboard
      */
-        private function calculateExecutiveLeaderboard($startDate, $endDate, $roleFilter = null)
+        private function calculateExecutiveLeaderboard($startDate, $endDate, $roleFilter = null, $user = null)
     {
         $query = User::where('status', 'Active');
+        $this->applyUserColumnScope($query, 'id', $user);
 
         if ($roleFilter) {
             $normalizedRole = strtolower(str_replace(['_', '-'], ' ', trim($roleFilter)));

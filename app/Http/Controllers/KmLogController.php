@@ -14,45 +14,12 @@ use Illuminate\Validation\ValidationException;
 
 class KmLogController extends Controller
 {
-    /**
-     * Normalize role string for reliable role comparisons.
-     */
-    private function normalizeUserRole($user): string
-    {
-        if (!$user) {
-            return '';
-        }
-
-        $raw = $user->role instanceof \BackedEnum ? $user->role->value : (string) $user->role;
-
-        return strtolower(str_replace([' ', '-', '_'], '', trim($raw)));
-    }
-
-    private function isAdminRole(string $role): bool
-    {
-        return in_array($role, ['superadmin', 'admin'], true);
-    }
-
-    private function isSalesManagerRole(string $role): bool
-    {
-        return $role === 'salesmanager';
-    }
-
-    private function isSalesExecutiveRole(string $role): bool
-    {
-        return $role === 'salesexecutive';
-    }
-
-    /**
-     * Get the current per-KM reimbursement rate.
-     */
     public function getRate(Request $request)
     {
         try {
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
-            $role = $this->normalizeUserRole($user);
+            $user = $this->currentAuthUser($request);
 
-            if (!$this->isAdminRole($role) && !$this->isSalesManagerRole($role) && !$this->isSalesExecutiveRole($role)) {
+            if (!$this->isSuperAdminRole($user) && !$this->isSalesManagerRole($user) && !$this->isSalesExecutiveRole($user)) {
                 return response()->json([
                     'status' => false,
                     'message' => 'You are not authorized to view the KM rate.',
@@ -81,10 +48,9 @@ class KmLogController extends Controller
     public function updateRate(Request $request)
     {
         try {
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
-            $role = $this->normalizeUserRole($user);
+            $user = $this->currentAuthUser($request);
 
-            if (!$this->isAdminRole($role)) {
+            if (!$this->isSuperAdminRole($user)) {
                 return response()->json([
                     'status' => false,
                     'message' => 'Only Admin can update the per-KM price.',
@@ -130,10 +96,9 @@ class KmLogController extends Controller
     public function summary(Request $request)
     {
         try {
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
-            $role = $this->normalizeUserRole($user);
+            $user = $this->currentAuthUser($request);
 
-            if (!$this->isAdminRole($role) && !$this->isSalesManagerRole($role)) {
+            if (!$this->isSuperAdminRole($user) && !$this->isSalesManagerRole($user)) {
                 return response()->json([
                     'status' => false,
                     'message' => 'You are not authorized to view executive KM summaries.',
@@ -142,6 +107,8 @@ class KmLogController extends Controller
 
             $baseQuery = KmLog::query()
                 ->leftJoin('users', 'km_logs.user_id', '=', 'users.id');
+
+            $this->applyUserColumnScope($baseQuery, 'km_logs.user_id', $user);
 
             if ($request->filled('user_id') && strtolower((string) $request->user_id) !== 'all') {
                 $baseQuery->where('km_logs.user_id', (int) $request->user_id);
@@ -256,10 +223,9 @@ class KmLogController extends Controller
     public function index(Request $request)
     {
         try {
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
-            $role = $this->normalizeUserRole($user);
+            $user = $this->currentAuthUser($request);
 
-            if (!$this->isAdminRole($role) && !$this->isSalesManagerRole($role) && !$this->isSalesExecutiveRole($role)) {
+            if (!$this->isSuperAdminRole($user) && !$this->isSalesManagerRole($user) && !$this->isSalesExecutiveRole($user)) {
                 return response()->json([
                     'status' => false,
                     'message' => 'You are not authorized to view KM travel logs.',
@@ -271,10 +237,13 @@ class KmLogController extends Controller
                 'payment:id,payment_type,payment_date,reference_no,remark',
             ]);
 
-            if ($this->isSalesExecutiveRole($role)) {
+            if ($this->isSalesExecutiveRole($user)) {
                 $query->where('user_id', $user->id);
-            } elseif ($request->filled('user_id') && strtolower((string) $request->user_id) !== 'all') {
-                $query->where('user_id', (int) $request->user_id);
+            } else {
+                $this->applyUserColumnScope($query, 'user_id', $user);
+                if ($request->filled('user_id') && strtolower((string) $request->user_id) !== 'all') {
+                    $query->where('user_id', (int) $request->user_id);
+                }
             }
 
             if ($request->filled('payment_status') && strtolower((string) $request->payment_status) !== 'all') {
@@ -385,10 +354,9 @@ class KmLogController extends Controller
     public function store(Request $request)
     {
         try {
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
-            $role = $this->normalizeUserRole($user);
+            $user = $this->currentAuthUser($request);
 
-            if (!$this->isSalesExecutiveRole($role)) {
+            if (!$this->isSalesExecutiveRole($user)) {
                 return response()->json([
                     'status' => false,
                     'message' => 'Only Sales Executives can log KM travel entries.',
@@ -444,8 +412,7 @@ class KmLogController extends Controller
     public function show(Request $request, $id)
     {
         try {
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
-            $role = $this->normalizeUserRole($user);
+            $user = $this->currentAuthUser($request);
 
             $log = KmLog::with(['user:id,name,role', 'payment:id,payment_type,payment_date,reference_no,remark'])->find($id);
             if (!$log) {
@@ -455,9 +422,9 @@ class KmLogController extends Controller
                 ], 404);
             }
 
-            $canView = $this->isAdminRole($role)
-                || $this->isSalesManagerRole($role)
-                || ($this->isSalesExecutiveRole($role) && (int) $log->user_id === (int) $user?->id);
+            $canView = $this->isSuperAdminRole($user)
+                || ($this->isSalesManagerRole($user) && $this->canAccessTeamRecord($user, $log->user_id))
+                || ($this->isSalesExecutiveRole($user) && (int) $log->user_id === (int) $user?->id);
 
             if (!$canView) {
                 return response()->json([
@@ -486,8 +453,7 @@ class KmLogController extends Controller
     public function update(Request $request, $id)
     {
         try {
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
-            $role = $this->normalizeUserRole($user);
+            $user = $this->currentAuthUser($request);
 
             $log = KmLog::find($id);
             if (!$log) {
@@ -497,8 +463,8 @@ class KmLogController extends Controller
                 ], 404);
             }
 
-            $canModify = $this->isAdminRole($role)
-                || ($this->isSalesExecutiveRole($role) && (int) $log->user_id === (int) $user?->id);
+            $canModify = $this->isSuperAdminRole($user)
+                || ($this->isSalesExecutiveRole($user) && (int) $log->user_id === (int) $user?->id);
 
             if (!$canModify) {
                 return response()->json([
@@ -558,8 +524,7 @@ class KmLogController extends Controller
     public function destroy(Request $request, $id)
     {
         try {
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
-            $role = $this->normalizeUserRole($user);
+            $user = $this->currentAuthUser($request);
 
             $log = KmLog::find($id);
             if (!$log) {
@@ -569,8 +534,8 @@ class KmLogController extends Controller
                 ], 404);
             }
 
-            $canDelete = $this->isAdminRole($role)
-                || ($this->isSalesExecutiveRole($role) && (int) $log->user_id === (int) $user?->id);
+            $canDelete = $this->isSuperAdminRole($user)
+                || ($this->isSalesExecutiveRole($user) && (int) $log->user_id === (int) $user?->id);
 
             if (!$canDelete) {
                 return response()->json([
@@ -607,10 +572,9 @@ class KmLogController extends Controller
     public function processPayment(Request $request)
     {
         try {
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
-            $role = $this->normalizeUserRole($user);
+            $user = $this->currentAuthUser($request);
 
-            if (!$this->isAdminRole($role)) {
+            if (!$this->isSuperAdminRole($user)) {
                 return response()->json([
                     'status' => false,
                     'message' => 'Only Admin can process KM travel payments.',

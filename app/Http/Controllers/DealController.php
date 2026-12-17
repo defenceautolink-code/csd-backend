@@ -45,15 +45,8 @@ class DealController extends Controller
                 $query->onlyTrashed();
             }
 
-            // Sales Executive role scoping (strict user ID match)
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $query->where(function ($q) use ($user) {
-                    $q->where('sales_executive_id', $user->id)
-                      ->orWhereHas('lead', function ($lq) use ($user) {
-                          $lq->where('assigned_to', $user->id);
-                      });
-                });
-            }
+            // Sales Executive & Sales Manager team role scoping
+            $this->applyUserOrLeadScope($query, $user, ['sales_executive_id', 'created_by'], 'lead', false);
 
             // Search Filter
             if ($request->filled('search')) {
@@ -262,7 +255,7 @@ class DealController extends Controller
     public function convertLead(Request $request)
     {
         try {
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+            $user = $this->currentAuthUser($request);
 
             $validated = $request->validate([
                 'lead_id' => 'required|exists:leads,id',
@@ -373,7 +366,10 @@ class DealController extends Controller
                         $otherDiscount = $discountAmount;
                     }
                 }
-                $requiresDiscountApproval = ($discountAmount > 0) || $hasAccValue;
+                $hasAnyDiscount = ($discountAmount > 0) || $hasAccValue;
+                $isSuperAdminActor = $this->isSuperAdminRole($user);
+                $requiresDiscountApproval = $hasAnyDiscount && !$isSuperAdminActor;
+                $autoApproveDiscount = $hasAnyDiscount && $isSuperAdminActor;
                 $netAmount = max(0.0, $totalAmount - $discountAmount);
 
                 // Resolve Brand ID safely (validate against brands table to prevent 1452 foreign key error)
@@ -447,7 +443,7 @@ class DealController extends Controller
                     'cash_discount' => $cashDiscount,
                     'accessories_discount' => $accessoriesDiscount,
                     'other_discount' => $otherDiscount,
-                    'discount_approval_status' => $requiresDiscountApproval ? 'pending' : 'none',
+                    'discount_approval_status' => $autoApproveDiscount ? 'approved' : ($requiresDiscountApproval ? 'pending' : 'none'),
                     'net_amount' => $netAmount,
                     'total_paid' => 0.0,
                     'balance_due' => $netAmount,
@@ -596,12 +592,16 @@ class DealController extends Controller
 
                 if ($requiresDiscountApproval) {
                     $accDisplay = Deal::formatAccessoriesDisplay($accessoriesDiscount);
-                    // Send discount request to Admin & Sales Manager Dashboard; Deal becomes Deal Won only after approval
+                    $routing = $this->resolveDiscountRouting($user, $salesExecId ? (int) $salesExecId : null);
+                    $isManagerStep = $routing['approval_stage'] === 'manager_pending';
+                    $pendingNoteTarget = $isManagerStep ? 'Sales Manager approval first (then Admin)' : 'Super Admin approval';
+
                     DiscountApproval::create([
                         'lead_id' => $lead->id,
                         'deal_id' => $deal->id,
                         'follow_up_id' => null,
                         'requested_by' => $user?->id ?? $salesExecId,
+                        'sales_manager_id' => $routing['sales_manager_id'],
                         'discount_amount' => $discountAmount,
                         'cash_discount' => $cashDiscount,
                         'accessories_discount' => $accessoriesDiscount,
@@ -609,6 +609,7 @@ class DealController extends Controller
                         'proposed_price' => $netAmount,
                         'reason' => "Deal #{$deal->deal_number} Discount Request (Cash: ₹" . number_format($cashDiscount, 0) . ", Accessories: {$accDisplay}, Other: ₹" . number_format($otherDiscount, 0) . ")",
                         'status' => 'pending',
+                        'approval_stage' => $routing['approval_stage'],
                     ]);
 
                     $discountPendingStatus = LeadStatus::firstOrCreate(
@@ -630,12 +631,12 @@ class DealController extends Controller
                         'follow_up_date' => now()->format('Y-m-d'),
                         'follow_up_time' => now()->format('H:i:s'),
                         'type' => 'Discount Pending',
-                        'notes' => "Deal #{$deal->deal_number} created with discount request (Cash: ₹" . number_format($cashDiscount, 0) . ", Accessories: {$accDisplay}, Other: ₹" . number_format($otherDiscount, 0) . "). Pending Admin / Sales Manager approval for Deal Won.",
+                        'notes' => "Deal #{$deal->deal_number} created with discount request (Cash: ₹" . number_format($cashDiscount, 0) . ", Accessories: {$accDisplay}, Other: ₹" . number_format($otherDiscount, 0) . "). Pending {$pendingNoteTarget} for Deal Won.",
                         'next_follow_up_date' => null,
                         'status' => 'Discount Pending',
                     ]);
                 } else {
-                    // No discount requested -> immediate Booking Done
+                    // No discount OR direct Super Admin conversion with discount -> immediate Booking Done (auto-approved)
                     $bookingDoneStatus = \App\Models\LeadStatus::firstOrCreate(
                         ['name' => 'Booking Done'],
                         ['status' => 'Active']
@@ -644,10 +645,15 @@ class DealController extends Controller
                     if ($bookingDoneStatus) {
                         $lead->status_id = $bookingDoneStatus->id;
                     }
-                    $lead->discount_approval_status = 'none';
-                    $lead->requested_discount = 0.00;
-                    $lead->approved_discount = 0.00;
+                    $lead->discount_approval_status = $autoApproveDiscount ? 'approved' : 'none';
+                    $lead->requested_discount = $autoApproveDiscount ? $discountAmount : 0.00;
+                    $lead->approved_discount = $autoApproveDiscount ? $discountAmount : 0.00;
                     $lead->save();
+
+                    $accDisplay = Deal::formatAccessoriesDisplay($accessoriesDiscount);
+                    $discSuffix = $autoApproveDiscount
+                        ? " Direct Admin Discount Approved (Cash: ₹" . number_format($cashDiscount, 0) . ", Accessories: {$accDisplay}, Other: ₹" . number_format($otherDiscount, 0) . ")."
+                        : "";
 
                     LeadFollowUp::create([
                         'lead_id' => $lead->id,
@@ -656,7 +662,7 @@ class DealController extends Controller
                         'follow_up_date' => now()->format('Y-m-d'),
                         'follow_up_time' => now()->format('H:i:s'),
                         'type' => 'Deal Converted',
-                        'notes' => "Lead converted into Deal #{$deal->deal_number}. Total Deal Value: " . number_format($netAmount, 2),
+                        'notes' => "Lead converted into Deal #{$deal->deal_number}.{$discSuffix} Total Deal Value: " . number_format($netAmount, 2),
                         'next_follow_up_date' => null,
                         'status' => 'Booking Done',
                     ]);
@@ -755,7 +761,9 @@ class DealController extends Controller
                     'status' => true,
                     'message' => $requiresDiscountApproval
                         ? 'Booking created and discount request sent for approval!'
-                        : 'Lead converted to booking successfully!',
+                        : ($autoApproveDiscount
+                            ? 'Lead converted to booking with direct Admin discount approved!'
+                            : 'Lead converted to booking successfully!'),
                     'requires_discount_approval' => $requiresDiscountApproval,
                     'data' => $deal,
                 ], 201);
@@ -781,7 +789,7 @@ class DealController extends Controller
     public function store(Request $request)
     {
         try {
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+            $user = $this->currentAuthUser($request);
 
             $validated = $request->validate([
                 'lead_id' => 'required|exists:leads,id',
@@ -860,6 +868,7 @@ class DealController extends Controller
     public function show($id)
     {
         try {
+            $user = $this->currentAuthUser();
             $deal = Deal::with([
                 'lead',
                 'quotation.items',
@@ -875,6 +884,13 @@ class DealController extends Controller
                     'status' => false,
                     'message' => 'Deal not found',
                 ], 404);
+            }
+
+            if (!$this->canAccessTeamRecord($user, $deal->sales_executive_id, $deal->created_by, $deal->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to view this deal.',
+                ], 403);
             }
 
             // Recalculate and ensure consistency
@@ -900,13 +916,21 @@ class DealController extends Controller
     public function update(Request $request, $id)
     {
         try {
-            $deal = Deal::find($id);
+            $user = $this->currentAuthUser($request);
+            $deal = Deal::with('lead')->find($id);
 
             if (!$deal) {
                 return response()->json([
                     'status' => false,
                     'message' => 'Deal not found',
                 ], 404);
+            }
+
+            if (!$this->canAccessTeamRecord($user, $deal->sales_executive_id, $deal->created_by, $deal->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to update this deal.',
+                ], 403);
             }
 
             $validated = $request->validate([
@@ -942,7 +966,7 @@ class DealController extends Controller
                 'cancellation_reason' => 'nullable|string',
             ]);
 
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+            $isSuperAdminActor = $this->isSuperAdminRole($user);
 
             $hasDiscountInputs = $request->hasAny(['cash_discount', 'accessories_discount', 'other_discount', 'discount_amount']);
             $prevCash = (float) ($deal->cash_discount ?? 0);
@@ -990,7 +1014,7 @@ class DealController extends Controller
                     || abs($other - $prevOther) > 0.001
                     || abs($newDiscount - $prevTotalDisc) > 0.001;
 
-                if ($discountChanged && $hasDiscountInputs && strtolower((string) ($deal->discount_approval_status ?? 'none')) !== 'pending') {
+                if ($discountChanged && $hasDiscountInputs && !$isSuperAdminActor && strtolower((string) ($deal->discount_approval_status ?? 'none')) !== 'pending') {
                     return response()->json([
                         'status' => false,
                         'message' => 'Discount can only be edited while discount approval is pending.',
@@ -1008,38 +1032,59 @@ class DealController extends Controller
                         ->where('status', 'pending')
                         ->update([
                             'status' => 'rejected',
-                            'remarks' => 'Superseded by updated deal discount',
+                            'approval_stage' => 'rejected',
+                            'remarks' => $isSuperAdminActor ? 'Superseded by direct Super Admin deal update' : 'Superseded by updated deal discount',
                             'action_at' => now(),
                             'action_by' => $user?->id,
                         ]);
 
                     if ($newDiscount > 0 || $hasAccValue) {
-                        $deal->discount_approval_status = 'pending';
-                        $accDisplay = Deal::formatAccessoriesDisplay($acc);
+                        if ($isSuperAdminActor) {
+                            $deal->discount_approval_status = 'approved';
+                            if (!empty($deal->quotation_id)) {
+                                Quotation::where('id', $deal->quotation_id)->update(['status' => 'accepted']);
+                            }
+                            if ($deal->lead_id && ($lead = Lead::find($deal->lead_id))) {
+                                $bookingDoneStatus = LeadStatus::firstOrCreate(['name' => 'Booking Done'], ['status' => 'Active']);
+                                $lead->update([
+                                    'status_id' => $bookingDoneStatus->id,
+                                    'status_name' => 'Booking Done',
+                                    'discount_approval_status' => 'approved',
+                                    'requested_discount' => $newDiscount,
+                                    'approved_discount' => $newDiscount,
+                                ]);
+                            }
+                        } else {
+                            $deal->discount_approval_status = 'pending';
+                            $accDisplay = Deal::formatAccessoriesDisplay($acc);
+                            $routing = $this->resolveDiscountRouting($user, $deal->sales_executive_id ? (int) $deal->sales_executive_id : null);
 
-                        DiscountApproval::create([
-                            'lead_id' => $deal->lead_id,
-                            'deal_id' => $deal->id,
-                            'follow_up_id' => null,
-                            'requested_by' => $user?->id ?? $deal->sales_executive_id,
-                            'discount_amount' => $newDiscount,
-                            'cash_discount' => $cash,
-                            'accessories_discount' => $acc,
-                            'other_discount' => $other,
-                            'proposed_price' => $deal->net_amount,
-                            'reason' => "Deal #{$deal->deal_number} Discount Updated (Cash: ₹" . number_format($cash, 0) . ", Accessories: {$accDisplay}, Other: ₹" . number_format($other, 0) . ")",
-                            'status' => 'pending',
-                        ]);
-
-                        if ($deal->lead_id && ($lead = Lead::find($deal->lead_id))) {
-                            $pendingStatus = LeadStatus::firstOrCreate(['name' => 'Discount Pending'], ['status' => 'Active']);
-                            $lead->update([
-                                'status_id' => $pendingStatus->id,
-                                'status_name' => 'Discount Pending',
-                                'discount_approval_status' => 'pending',
-                                'requested_discount' => $newDiscount,
-                                'approved_discount' => 0.00,
+                            DiscountApproval::create([
+                                'lead_id' => $deal->lead_id,
+                                'deal_id' => $deal->id,
+                                'follow_up_id' => null,
+                                'requested_by' => $user?->id ?? $deal->sales_executive_id,
+                                'sales_manager_id' => $routing['sales_manager_id'],
+                                'discount_amount' => $newDiscount,
+                                'cash_discount' => $cash,
+                                'accessories_discount' => $acc,
+                                'other_discount' => $other,
+                                'proposed_price' => $deal->net_amount,
+                                'reason' => "Deal #{$deal->deal_number} Discount Updated (Cash: ₹" . number_format($cash, 0) . ", Accessories: {$accDisplay}, Other: ₹" . number_format($other, 0) . ")",
+                                'status' => 'pending',
+                                'approval_stage' => $routing['approval_stage'],
                             ]);
+
+                            if ($deal->lead_id && ($lead = Lead::find($deal->lead_id))) {
+                                $pendingStatus = LeadStatus::firstOrCreate(['name' => 'Discount Pending'], ['status' => 'Active']);
+                                $lead->update([
+                                    'status_id' => $pendingStatus->id,
+                                    'status_name' => 'Discount Pending',
+                                    'discount_approval_status' => 'pending',
+                                    'requested_discount' => $newDiscount,
+                                    'approved_discount' => 0.00,
+                                ]);
+                            }
                         }
                     } else {
                         $deal->discount_approval_status = 'none';
@@ -1099,13 +1144,21 @@ class DealController extends Controller
     public function destroy($id)
     {
         try {
-            $deal = Deal::find($id);
+            $user = $this->currentAuthUser();
+            $deal = Deal::with('lead')->find($id);
 
             if (!$deal) {
                 return response()->json([
                     'status' => false,
                     'message' => 'Deal not found',
                 ], 404);
+            }
+
+            if (!$this->canAccessTeamRecord($user, $deal->sales_executive_id, $deal->created_by, $deal->lead?->assigned_to)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'You do not have permission to delete this deal.',
+                ], 403);
             }
 
             $this->deleteLinkedInsurances($deal);
@@ -1196,8 +1249,13 @@ class DealController extends Controller
             $dealQuery = Deal::query();
             $paymentQuery = DealPayment::query();
 
-            if ($user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['sales_executive', 'sales_rep', 'sales_consultant'])) {
-                $dealQuery->where('sales_executive_id', $user->id);
+            $this->applyUserOrLeadScope($dealQuery, $user, ['sales_executive_id', 'created_by'], 'lead', false);
+            if ($this->isSalesManagerRole($user) || $this->isSalesExecutiveRole($user)) {
+                $teamIds = $this->getScopedTeamUserIds($user, true);
+                $paymentQuery->whereHas('deal', function ($dq) use ($teamIds) {
+                    $dq->whereIn('sales_executive_id', !empty($teamIds) ? $teamIds : [-1])
+                       ->orWhereIn('created_by', !empty($teamIds) ? $teamIds : [-1]);
+                });
             }
 
             // Optional date range filtering for stats
@@ -1257,7 +1315,7 @@ class DealController extends Controller
     public function refundAndCancel(Request $request, $id)
     {
         try {
-            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+            $user = $this->currentAuthUser($request);
 
             $validated = $request->validate([
                 'refund_amount' => 'required|numeric|min:0',
@@ -1454,6 +1512,37 @@ class DealController extends Controller
                 'message' => $e->getMessage() ?: 'An error occurred while processing refund and cancellation.',
             ], 500);
         }
+    }
+
+    /**
+     * Determine initial 2-level discount approval stage & target Sales Manager.
+     * Sales Executives route to their assigned Sales Manager first ('manager_pending');
+     * Sales Managers / Admin / Backoffice route directly to Admin ('admin_pending').
+     */
+    private function resolveDiscountRouting(?\App\Models\User $actor, ?int $salesExecId = null): array
+    {
+        if ($actor && !$this->isSalesExecutiveRole($actor)) {
+            return ['sales_manager_id' => null, 'approval_stage' => 'admin_pending'];
+        }
+
+        $exec = $actor ?: ($salesExecId ? \App\Models\User::find($salesExecId) : null);
+        if ($exec && $this->isSalesExecutiveRole($exec) && !empty($exec->sales_manager_id)) {
+            $managerActive = \App\Models\User::where('id', $exec->sales_manager_id)
+                ->whereNull('deleted_at')
+                ->where(function ($q) {
+                    $q->whereNull('status')->orWhere('status', '!=', 'deleted');
+                })
+                ->exists();
+
+            if ($managerActive) {
+                return [
+                    'sales_manager_id' => (int) $exec->sales_manager_id,
+                    'approval_stage' => 'manager_pending',
+                ];
+            }
+        }
+
+        return ['sales_manager_id' => null, 'approval_stage' => 'admin_pending'];
     }
 
     /**
