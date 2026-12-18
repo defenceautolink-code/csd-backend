@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AppVersionController;
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\BrandController;
 use App\Http\Controllers\CallRecordingController;
@@ -44,6 +45,9 @@ Route::post('/auth/login', [AuthController::class, 'login']);
 Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword']);
 Route::post('/auth/verify-otp', [AuthController::class, 'verifyOtp']);
 Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
+
+// Public Mobile App Force Update Version Check (No Auth)
+Route::get('/app-version', [AppVersionController::class, 'publicLatest']);
 
 /*
 |--------------------------------------------------------------------------
@@ -307,4 +311,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('contact-inquiries', [ContactInquiryController::class, 'index']);
     Route::get('contact-inquiries/{id}', [ContactInquiryController::class, 'show']);
     Route::delete('contact-inquiries/{id}', [ContactInquiryController::class, 'destroy']);
+
+    // Mobile App Force Update Version Management (Super Admin only)
+    Route::prefix('admin/app-version')->group(function () {
+        Route::get('/', [AppVersionController::class, 'index']);
+        Route::post('/', [AppVersionController::class, 'store']);
+        Route::put('/', [AppVersionController::class, 'update']);
+        Route::put('/{id}', [AppVersionController::class, 'update']);
+        Route::delete('/{id}', [AppVersionController::class, 'destroy']);
+    });
 });
