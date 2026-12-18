@@ -125,8 +125,8 @@ class DashboardController extends Controller
                   ->orWhere('status', 'like', '%Completed%');
             })->count();
 
-            // 1) Total Follow-Up: only count active follow-ups matching SS 2 statuses
-            $totalFollowUp = $countInterested + $countQuotationReq + $countNegotiation + $countNotReachable;
+            // 1) Total Follow-Up: match exact Leads filter (?status=Follow-up) so dashboard count == filtered leads count
+            $totalFollowUp = $this->countFollowUpLeads($leadBase);
 
             // 2) Total Quotation
             $totalQuotation = (clone $leadBase)->where(function ($q) {
@@ -465,8 +465,8 @@ class DashboardController extends Controller
                   ->orWhere('status', 'like', '%Completed%');
             })->count();
 
-            // Total Follow-Up: only count active follow-ups matching SS 2 statuses
-            $totalFollowUp = $countInterested + $countQuotationReq + $countNegotiation + $countNotReachable;
+            // Total Follow-Up: match exact Leads filter (?status=Follow-up)
+            $totalFollowUp = $this->countFollowUpLeads($leadQuery);
 
             // Total Quotation
             $totalQuotation = (clone $leadQuery)->where(function ($q) {
@@ -698,32 +698,8 @@ class DashboardController extends Controller
                 ? round((($leadsThisMonth - $leadsLastMonth) / $leadsLastMonth) * 100)
                 : ($leadsThisMonth > 0 ? 100 : 0);
 
-            // 1) Total Follow-Up: only count active follow-ups matching SS 2 statuses
-            $latestFollowUpIdsRec = LeadFollowUp::whereNull('record_status')->orWhere('record_status', '!=', 'deleted')
-                ->selectRaw('MAX(id) as latest_id')
-                ->groupBy(DB::raw('COALESCE(lead_id, id)'))
-                ->pluck('latest_id');
-
-            $totalFollowUp = LeadFollowUp::whereIn('id', $latestFollowUpIdsRec)
-                ->where(function ($q) {
-                    $q->where('status', 'like', '%Interested%')
-                      ->orWhere('status', 'like', '%Call Back%')
-                      ->orWhere('status', 'like', '%Quotation%')
-                      ->orWhere('status', 'like', '%Quote%')
-                      ->orWhere('status', 'like', '%Sent%')
-                      ->orWhere('status', 'like', '%Negotiation%')
-                      ->orWhere('status', 'like', '%Price%')
-                      ->orWhere('status', 'like', '%Not Reachable%')
-                      ->orWhere('status', 'like', '%Busy%');
-                })
-                ->where(function ($q) {
-                    $q->where('status', 'not like', '%Deal%')
-                      ->where('status', 'not like', '%Won%')
-                      ->where('status', 'not like', '%Booking%')
-                      ->where('status', 'not like', '%Lost%')
-                      ->where('status', '!=', 'Completed');
-                })
-                ->count();
+            // 1) Total Follow-Up: match exact Leads filter (?status=Follow-up)
+            $totalFollowUp = $this->countFollowUpLeads(Lead::query());
 
             // 2) Total Quotation
             $totalQuotation = Lead::where(function ($q) {
@@ -1125,6 +1101,26 @@ class DashboardController extends Controller
         })->count();
 
         return [$todayBookings, $monthBookings];
+    }
+
+    /**
+     * Count active leads matching LeadController's `status=Follow-up` filter
+     * so dashboard KPIs always match the redirected Leads Pipeline count.
+     */
+    private function countFollowUpLeads($leadQuery): int
+    {
+        return (clone $leadQuery)
+            ->where(function ($q) {
+                $q->where('status_name', 'like', '%Follow%')
+                  ->orWhere('status_name', 'like', '%Discount%');
+            })
+            ->where('status_name', 'not like', '%Quote%')
+            ->where('status_name', 'not like', '%Quotation%')
+            ->where('status_name', 'not like', '%Deal%')
+            ->where('status_name', 'not like', '%Booking%')
+            ->where('status_name', 'not like', '%Drop%')
+            ->where('status_name', 'not like', '%Lost%')
+            ->count();
     }
 
     /**

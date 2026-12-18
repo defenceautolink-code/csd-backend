@@ -422,7 +422,13 @@ class LeadController extends Controller
             $birthDate = $request->filled('birth_date') ? date('Y-m-d', strtotime($request->birth_date)) : null;
             $anniversaryDate = $request->filled('anniversary_date') ? date('Y-m-d', strtotime($request->anniversary_date)) : null;
 
-            [$assignedToId, $assignedUserName] = $this->resolveAssignToUser($request->assigned_to, $request->assigned_user_name);
+            $authUser = $this->currentAuthUser($request);
+            if ($authUser && $this->isSalesExecutiveRole($authUser)) {
+                $assignedToId = (int) $authUser->id;
+                $assignedUserName = $authUser->name;
+            } else {
+                [$assignedToId, $assignedUserName] = $this->resolveAssignToUser($request->assigned_to, $request->assigned_user_name);
+            }
             $assignById = $this->resolveAssignByUserId($request->assign_by);
 
             self::ensureBudgetColumn();
