@@ -479,7 +479,7 @@ class FollowUpController extends Controller
             $request->validate([
                 'follow_up_date' => 'nullable|date',
                 'follow_up_time' => 'nullable|string|max:50',
-                'type' => 'required|string|max:100',
+                'type' => 'nullable|string|max:100',
                 'notes' => 'nullable|string|max:5000',
                 'next_follow_up_date' => 'nullable|date',
                 'next_follow_up_time' => 'nullable|string|max:50',
@@ -512,7 +512,7 @@ class FollowUpController extends Controller
                 'user_id' => $userId,
                 'follow_up_date' => $request->filled('follow_up_date') ? date('Y-m-d', strtotime($request->follow_up_date)) : Carbon::today()->toDateString(),
                 'follow_up_time' => $request->filled('follow_up_time') ? $request->follow_up_time : Carbon::now()->format('h:i A'),
-                'type' => $request->type,
+                'type' => $request->filled('type') ? $request->type : 'Phone Call',
                 'notes' => $request->notes,
                 'next_follow_up_date' => $request->filled('next_follow_up_date') ? date('Y-m-d', strtotime($request->next_follow_up_date)) : null,
                 'next_follow_up_time' => $request->next_follow_up_time,

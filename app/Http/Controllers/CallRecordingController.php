@@ -51,6 +51,7 @@ class CallRecordingController extends Controller
             $query = CallRecording::with([
                 'user:id,name,email,phone,role',
                 'lead:id,name,phone,model_variant',
+                'followUp:id,lead_id,follow_up_date,follow_up_time,status,notes',
                 'reviewer:id,name,role',
             ]);
 
@@ -595,7 +596,7 @@ class CallRecordingController extends Controller
             }
             $followUps = $fuQuery->orderByDesc('id')->get();
 
-            $recQuery = CallRecording::with(['lead:id,name,phone', 'reviewer:id,name,role'])
+            $recQuery = CallRecording::with(['lead:id,name,phone', 'followUp:id,lead_id,follow_up_date,follow_up_time,status,notes', 'reviewer:id,name,role'])
                 ->where('user_id', $staff->id);
             if ($fromDate) {
                 $recQuery->whereDate('recording_date', '>=', $fromDate);

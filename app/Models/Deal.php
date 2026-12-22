@@ -30,6 +30,13 @@ class Deal extends Model
         'engine_number',
         'registration_number',
         'total_amount',
+        'price_breakdown',
+        'pending_price_breakdown',
+        'price_revision_status',
+        'price_revision_requested_by',
+        'price_revision_manager_id',
+        'price_revision_reason',
+        'price_revision_action_at',
         'discount_amount',
         'cash_discount',
         'accessories_discount',
@@ -57,6 +64,9 @@ class Deal extends Model
         'expected_delivery_date' => 'date:Y-m-d',
         'actual_delivery_date' => 'date:Y-m-d',
         'total_amount' => 'float',
+        'price_breakdown' => 'array',
+        'pending_price_breakdown' => 'array',
+        'price_revision_action_at' => 'datetime',
         'discount_amount' => 'float',
         'cash_discount' => 'float',
         'accessories_discount' => 'string',
@@ -65,6 +75,32 @@ class Deal extends Model
         'total_paid' => 'float',
         'balance_due' => 'float',
     ];
+
+    /**
+     * Normalize structured vehicle price breakdown fields.
+     */
+    public static function normalizePriceBreakdown($input): ?array
+    {
+        if (!is_array($input)) {
+            return null;
+        }
+        $keys = [
+            'csd_price',
+            'rto',
+            'insurance',
+            'accessories',
+            'amc',
+            'ms_rewards',
+            'service_charge',
+            'model_difference',
+            'transportation',
+        ];
+        $normalized = [];
+        foreach ($keys as $k) {
+            $normalized[$k] = max(0.0, (float) ($input[$k] ?? 0));
+        }
+        return $normalized;
+    }
 
     /**
      * Normalize accessories_discount value (accepts digits, text, or combined)
@@ -265,17 +301,26 @@ class Deal extends Model
         $year = Carbon::now()->format('Y');
         $prefix = "DEAL-{$year}-";
 
-        $latest = self::where('deal_number', 'like', "{$prefix}%")
-            ->orderBy('id', 'desc')
-            ->first();
+        $maxSeq = 0;
+        $existingNumbers = self::withTrashed()
+            ->where('deal_number', 'like', "{$prefix}%")
+            ->pluck('deal_number');
 
-        if ($latest) {
-            $lastNumberStr = str_replace($prefix, '', $latest->deal_number);
-            $nextSeq = (int) $lastNumberStr + 1;
-        } else {
-            $nextSeq = 1;
+        foreach ($existingNumbers as $num) {
+            $seq = (int) substr($num, strlen($prefix));
+            if ($seq > $maxSeq) {
+                $maxSeq = $seq;
+            }
         }
 
-        return $prefix . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+        $nextSeq = $maxSeq + 1;
+        $candidate = $prefix . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+
+        while (self::withTrashed()->where('deal_number', $candidate)->exists()) {
+            $nextSeq++;
+            $candidate = $prefix . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+        }
+
+        return $candidate;
     }
 }

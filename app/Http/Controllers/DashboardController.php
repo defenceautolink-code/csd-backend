@@ -56,6 +56,7 @@ class DashboardController extends Controller
 
             // 1. KPI Cards
             $totalLeads = (clone $leadBase)->count();
+            $workingLeads = $this->countWorkingLeads($leadBase);
             $newLeads = (clone $leadBase)->where(function ($q) {
                 $q->where('status_name', 'like', '%New%')
                   ->orWhereNull('status_name')
@@ -291,6 +292,7 @@ class DashboardController extends Controller
                     'kpis' => [
                         // The 6 core KPI metrics
                         'total_leads' => $totalLeads,
+                        'working_leads' => $workingLeads,
                         'new_leads' => $newLeads,
                         'lead_growth' => ($leadGrowth >= 0 ? "↑ {$leadGrowth}%" : "↓ " . abs($leadGrowth) . "%"),
                         'total_follow_up' => $totalFollowUp,
@@ -407,6 +409,7 @@ class DashboardController extends Controller
             // --- 5 CORE KPI METRICS ---
             // Total Leads
             $totalLeads = (clone $leadQuery)->count();
+            $workingLeads = $this->countWorkingLeads($leadQuery);
             $newLeads = (clone $leadQuery)->where(function ($q) {
                 $q->where('status_name', 'like', '%New%')
                   ->orWhereNull('status_name')
@@ -638,6 +641,7 @@ class DashboardController extends Controller
                     'user_name' => $targetUserName,
                     'kpis' => [
                         'total_leads' => $totalLeads,
+                        'working_leads' => $workingLeads,
                         'new_leads' => $newLeads,
                         'lead_growth' => ($leadGrowth >= 0 ? "↑ {$leadGrowth}%" : "↓ " . abs($leadGrowth) . "%"),
                         'total_follow_up' => $totalFollowUp,
@@ -681,6 +685,7 @@ class DashboardController extends Controller
 
             // 1. KPI Cards (5 Primary Metrics matching Super Admin Dashboard)
             $totalLeads = Lead::count();
+            $workingLeads = $this->countWorkingLeads(Lead::query());
             $newLeads = Lead::where(function ($q) {
                 $q->where('status_name', 'like', '%New%')
                   ->orWhereNull('status_name')
@@ -877,6 +882,7 @@ class DashboardController extends Controller
                     'date_display' => Carbon::now()->format('d M Y'),
                     'kpis' => [
                         'total_leads' => $totalLeads,
+                        'working_leads' => $workingLeads,
                         'new_leads' => $newLeads,
                         'lead_growth' => ($leadGrowth >= 0 ? "↑ {$leadGrowth}%" : "↓ " . abs($leadGrowth) . "%"),
                         'total_follow_up' => $totalFollowUp,
@@ -1120,6 +1126,27 @@ class DashboardController extends Controller
             ->where('status_name', 'not like', '%Booking%')
             ->where('status_name', 'not like', '%Drop%')
             ->where('status_name', 'not like', '%Lost%')
+            ->count();
+    }
+
+    /**
+     * Count active working leads (New, Follow-Up & Quoted; excludes Booking/Deal/Won/Delivered/Drop/Lost).
+     */
+    private function countWorkingLeads($leadQuery): int
+    {
+        return (clone $leadQuery)
+            ->where(function ($q) {
+                $q->whereNull('status_name')
+                  ->orWhere('status_name', '')
+                  ->orWhere(function ($sq) {
+                      $sq->where('status_name', 'not like', '%Booking%')
+                         ->where('status_name', 'not like', '%Deal%')
+                         ->where('status_name', 'not like', '%Won%')
+                         ->where('status_name', 'not like', '%Delivered%')
+                         ->where('status_name', 'not like', '%Drop%')
+                         ->where('status_name', 'not like', '%Lost%');
+                  });
+            })
             ->count();
     }
 

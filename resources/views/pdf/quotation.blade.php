@@ -35,16 +35,32 @@
         $variantFuel = trim(preg_replace('/.*Fuel \/ Variant Type:\s*/i', '', $firstItem->description)) ?: 'PETROL';
     }
 
-    // 3. PARAMETER VALUES
-    $csdPrice = ($firstItem && $firstItem->unit_price > 0) ? number_format($firstItem->unit_price, 0) : '0';
+    // Indian comma formatter (e.g. 788108 -> 7,88,108)
+    $formatINR = function ($num) {
+        $n = (int) round((float) $num);
+        if ($n <= 0) {
+            return '0';
+        }
+        $str = (string) $n;
+        if (strlen($str) <= 3) {
+            return $str;
+        }
+        $last3 = substr($str, -3);
+        $rest = substr($str, 0, -3);
+        $rest = preg_replace('/\B(?=(\d{2})+(?!\d))/', ',', $rest);
+        return $rest . ',' . $last3;
+    };
 
-    $findVal = function(array $patterns) use ($quotation) {
+    // 3. PARAMETER VALUES
+    $csdPrice = ($firstItem && $firstItem->unit_price > 0) ? $formatINR($firstItem->unit_price) : '0';
+
+    $findVal = function(array $patterns) use ($quotation, $formatINR) {
         foreach ($patterns as $pattern) {
             $it = $quotation->items->first(function($item) use ($pattern) {
                 return stripos($item->item_name ?? '', $pattern) !== false;
             });
             if ($it && $it->unit_price && $it->unit_price > 0) {
-                return number_format($it->unit_price, 0);
+                return $formatINR($it->unit_price);
             }
         }
         return '0';
@@ -82,7 +98,7 @@
     $msRewardVal = $findVal(['MS Rewards', 'M.S REWORD']);
     $msReward = $msRewardVal !== '0'
         ? $msRewardVal
-        : (($firstItem && $firstItem->discount > 0) ? number_format($firstItem->discount, 0) : ($quotation->discount > 0 ? number_format($quotation->discount, 0) : '0'));
+        : (($firstItem && $firstItem->discount > 0) ? $formatINR($firstItem->discount) : ($quotation->discount > 0 ? $formatINR($quotation->discount) : '0'));
     $serviceCharge = $findVal(['Service Charge']);
     $modelDifference = $findVal(['Model Difference']);
     $transportation = $findVal(['Transportation']);
@@ -90,7 +106,7 @@
     $displayDate = \Carbon\Carbon::parse($quotation->quotation_date ?? now())->format('d/m/Y');
     $clientName = strtoupper($quotation->customer_name ?? '');
     $clientPhone = $quotation->customer_phone ?? ($quotation->lead?->phone ?? '');
-    $grandTotal = number_format($quotation->grand_total, 0);
+    $grandTotal = $formatINR($quotation->grand_total);
 
     $markDataUri = '';
     $markFile = public_path('image/da-mark.png');
@@ -123,9 +139,10 @@
             box-sizing: border-box;
             margin: 0;
             padding: 0;
-            font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+            font-family: "DejaVu Sans", sans-serif;
         }
         body {
+            font-family: "DejaVu Sans", sans-serif;
             font-size: 10px;
             color: #1e293b;
             padding: 4px 6px;
@@ -321,10 +338,9 @@
         <img
             src="{{ $markDataUri }}"
             alt=""
-            style="position: fixed; top: 42%; left: 50%; margin-left: -230px; width: 460px; opacity: 0.14; z-index: 0;"
+            style="position: fixed; top: 165px; left: 50%; margin-left: -140px; width: 280px; opacity: 0.08; z-index: 0;"
         >
     @endif
-
     <div class="content-wrap">
     <!-- Official Letterhead Header (SS 1 Top Format) -->
     <div class="letterhead-top">
@@ -372,7 +388,7 @@
         </tr>
     </table>
 
-    <!-- Main Dealership Quotation Grid Table (Exact Card Match) -->
+    <!-- Main Dealership Quotation Grid Table -->
     <table class="sheet-table">
         <thead>
             <tr>
@@ -425,11 +441,14 @@
             </tr>
             <tr class="row-total">
                 <td class="total-label">ON ROAD</td>
-                <td class="total-val">₹ {{ $grandTotal }}/-</td>
+                <td class="total-val"><span style="font-family: 'DejaVu Sans', sans-serif; font-weight: bold;">&#8377;</span> {{ $grandTotal }}/-</td>
             </tr>
             <tr>
                 <td colspan="2" style="background-color: #fff7ed; color: #b91c1c; font-weight: 800; text-align: center; padding: 7px 12px; font-size: 10.5px;">
-                    Price applicable at the time of delivery
+                    <div>Price applicable at the time of delivery</div>
+                    <div style="font-size: 9px; font-weight: 700; color: #7f1d1d; margin-top: 2px;">
+                        Note : This Quotation is not valid for Bank Loan Purpose
+                    </div>
                 </td>
             </tr>
         </tbody>

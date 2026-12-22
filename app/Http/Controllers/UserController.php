@@ -37,6 +37,25 @@ class UserController extends Controller
     }
 
     /**
+     * Get active Super Admins / Admins for "Received By" cash payment dropdowns
+     */
+    public function superAdmins()
+    {
+        $admins = User::whereIn('role', ['Super Admin', 'super_admin', 'Admin', 'admin'])
+            ->whereNull('deleted_at')
+            ->where(function ($q) {
+                $q->whereNull('status')->orWhere('status', '!=', 'deleted');
+            })
+            ->orderBy('name')
+            ->get(['id', 'name', 'role']);
+
+        return response()->json([
+            'status' => true,
+            'data' => $admins,
+        ]);
+    }
+
+    /**
      * Get list of all users
      */
     public function index(Request $request)

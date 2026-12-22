@@ -190,6 +190,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Users Master CRUD & User Password API
     Route::get('users/stats', [UserController::class, 'stats']);
+    Route::get('users/super-admins', [UserController::class, 'superAdmins']);
     Route::put('users/{id}/profile', [UserController::class, 'updateProfile']);
     Route::post('users/{id}/change-password', [UserController::class, 'changePassword']);
     Route::post('users/{id}/restore', [UserController::class, 'restore']);
@@ -209,6 +210,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('deals/convert-lead/{leadId}', [DealController::class, 'getLeadForDeal']);
     Route::post('deals/convert-lead', [DealController::class, 'convertLead']);
     Route::post('deals/{id}/refund-cancel', [DealController::class, 'refundAndCancel']);
+    Route::post('deals/{id}/price-revision/approve', [DealController::class, 'approvePriceRevision']);
+    Route::post('deals/{id}/price-revision/reject', [DealController::class, 'rejectPriceRevision']);
     Route::post('deals/{id}/restore', [DealController::class, 'restore']);
     Route::delete('deals/{id}/force', [DealController::class, 'forceDelete']);
     Route::get('deals/{dealId}/payments', [DealPaymentController::class, 'getByDeal']);

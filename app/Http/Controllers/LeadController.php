@@ -109,7 +109,20 @@ class LeadController extends Controller
             // Filter by Status Name or Status ID
             if ($request->filled('status') && $request->status !== 'deleted') {
                 $statusReq = trim($request->status);
-                if (stripos($statusReq, 'follow') !== false) {
+                if (strcasecmp($statusReq, 'working') === 0) {
+                    $query->where(function ($q) {
+                        $q->whereNull('status_name')
+                          ->orWhere('status_name', '')
+                          ->orWhere(function ($sq) {
+                              $sq->where('status_name', 'not like', '%Booking%')
+                                 ->where('status_name', 'not like', '%Deal%')
+                                 ->where('status_name', 'not like', '%Won%')
+                                 ->where('status_name', 'not like', '%Delivered%')
+                                 ->where('status_name', 'not like', '%Drop%')
+                                 ->where('status_name', 'not like', '%Lost%');
+                          });
+                    });
+                } elseif (stripos($statusReq, 'follow') !== false) {
                     $query->where(function ($q) {
                         $q->where('status_name', 'like', '%Follow%')
                           ->orWhere('status_name', 'like', '%Discount%');
@@ -2042,12 +2055,27 @@ class LeadController extends Controller
             $allLeadsQuery = Lead::query();
             $this->applyUserColumnScope($allLeadsQuery, 'assigned_to', $user);
             $totalLeads = $allLeadsQuery->count();
+            $workingLeads = (clone $allLeadsQuery)
+                ->where(function ($q) {
+                    $q->whereNull('status_name')
+                      ->orWhere('status_name', '')
+                      ->orWhere(function ($sq) {
+                          $sq->where('status_name', 'not like', '%Booking%')
+                             ->where('status_name', 'not like', '%Deal%')
+                             ->where('status_name', 'not like', '%Won%')
+                             ->where('status_name', 'not like', '%Delivered%')
+                             ->where('status_name', 'not like', '%Drop%')
+                             ->where('status_name', 'not like', '%Lost%');
+                      });
+                })
+                ->count();
 
             return response()->json([
                 'status' => true,
                 'message' => 'Pipeline card stats retrieved successfully',
                 'data' => [
                     'total_active_pipeline' => $totalActive,
+                    'working_leads' => $workingLeads,
                     'hot_inquiries' => $hotInquiries,
                     'four_wheeler_inquiries' => $fourWheeler,
                     'two_wheeler_inquiries' => $twoWheeler,

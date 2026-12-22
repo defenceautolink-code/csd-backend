@@ -28,7 +28,8 @@ class DealController extends Controller
 
             $query = Deal::with([
                 'lead:id,name,phone,email,city,state,brand_name,model_variant,status_name,assigned_to,assigned_user_name',
-                'quotation:id,quotation_number,grand_total,status',
+                'quotation:id,quotation_number,grand_total,subtotal,status',
+                'quotation.items',
                 'brand:id,name',
                 'salesExecutive:id,name,email,role',
                 'latestDiscountApproval',
@@ -70,6 +71,16 @@ class DealController extends Controller
             // Filter by Discount Approval Status
             if ($request->filled('discount_approval_status')) {
                 $query->where('discount_approval_status', $request->discount_approval_status);
+            }
+
+            // Filter by Price Revision Approval Status
+            if ($request->filled('price_revision_status')) {
+                $prs = trim((string) $request->price_revision_status);
+                if ($prs === 'pending') {
+                    $query->whereIn('price_revision_status', ['manager_pending', 'admin_pending']);
+                } else {
+                    $query->where('price_revision_status', $prs);
+                }
             }
 
             // Filter by Payment Status (unpaid, partially_paid, paid, refunded)
@@ -261,6 +272,7 @@ class DealController extends Controller
                 'lead_id' => 'required|exists:leads,id',
                 'quotation_id' => 'required|exists:quotations,id',
                 'total_amount' => 'required|numeric|min:0',
+                'price_breakdown' => 'nullable|array',
                 'discount_amount' => 'nullable|numeric|min:0',
                 'cash_discount' => 'nullable|numeric|min:0',
                 'accessories_discount' => 'nullable',
@@ -439,6 +451,8 @@ class DealController extends Controller
                     'engine_number' => $validated['engine_number'] ?? $request->input('engine_number') ?? null,
                     'registration_number' => $validated['registration_number'] ?? $request->input('registration_number') ?? null,
                     'total_amount' => $totalAmount,
+                    'price_breakdown' => Deal::normalizePriceBreakdown($validated['price_breakdown'] ?? $request->input('price_breakdown')),
+                    'price_revision_status' => 'none',
                     'discount_amount' => $discountAmount,
                     'cash_discount' => $cashDiscount,
                     'accessories_discount' => $accessoriesDiscount,
@@ -949,6 +963,8 @@ class DealController extends Controller
                 'engine_number' => 'nullable|string|max:100',
                 'registration_number' => 'nullable|string|max:100',
                 'total_amount' => 'sometimes|numeric|min:0',
+                'price_breakdown' => 'nullable|array',
+                'price_revision_reason' => 'nullable|string|max:1000',
                 'discount_amount' => 'nullable|numeric|min:0',
                 'cash_discount' => 'nullable|numeric|min:0',
                 'accessories_discount' => 'nullable',
@@ -973,16 +989,74 @@ class DealController extends Controller
             $prevAcc = Deal::normalizeAccessoriesDiscount($deal->accessories_discount ?? '0');
             $prevOther = (float) ($deal->other_discount ?? 0);
             $prevTotalDisc = (float) ($deal->discount_amount ?? 0);
+            $prevTotalAmount = (float) ($deal->total_amount ?? 0);
+            $prevPriceBreakdown = is_array($deal->price_breakdown) ? $deal->price_breakdown : null;
 
-            $deal->fill($validated);
+            $fillData = $validated;
+            unset($fillData['total_amount'], $fillData['price_breakdown'], $fillData['price_revision_reason']);
+            $deal->fill($fillData);
 
             // Prevent storing discount states inside delivery stage
             if (in_array($deal->deal_status, ['discount_pending', 'discount_rejected'])) {
                 $deal->deal_status = 'booking_confirmed';
             }
 
-            if ($hasDiscountInputs || isset($validated['total_amount'])) {
-                $totalAmount = (float) ($validated['total_amount'] ?? $deal->total_amount);
+            $priceRevisionMessage = null;
+            $hasPriceInputs = $request->hasAny(['total_amount', 'price_breakdown']);
+            $incomingBreakdown = $request->has('price_breakdown')
+                ? Deal::normalizePriceBreakdown($request->input('price_breakdown'))
+                : $prevPriceBreakdown;
+            $incomingTotalAmount = isset($validated['total_amount'])
+                ? (float) $validated['total_amount']
+                : ($incomingBreakdown ? (float) array_sum($incomingBreakdown) : $prevTotalAmount);
+
+            $breakdownChanged = $request->has('price_breakdown') && ($incomingBreakdown !== $prevPriceBreakdown);
+            $totalAmountChanged = abs($incomingTotalAmount - $prevTotalAmount) > 0.01;
+            $priceChanged = $hasPriceInputs && ($breakdownChanged || $totalAmountChanged);
+
+            if ($priceChanged) {
+                if ($isSuperAdminActor) {
+                    $deal->total_amount = $incomingTotalAmount;
+                    if ($incomingBreakdown !== null) {
+                        $deal->price_breakdown = $incomingBreakdown;
+                    }
+                    $deal->pending_price_breakdown = null;
+                    $deal->price_revision_status = 'approved';
+                    $deal->price_revision_requested_by = $user?->id;
+                    $deal->price_revision_reason = $request->input('price_revision_reason') ?: 'Updated directly by Super Admin';
+                    $deal->price_revision_action_at = now();
+
+                    ActivityLog::record([
+                        'user_id' => $user?->id,
+                        'module' => 'Deals',
+                        'action' => 'update',
+                        'detail' => "Deal #{$deal->deal_number} price updated directly by Super Admin from ₹" . number_format($prevTotalAmount, 0) . " to ₹" . number_format($incomingTotalAmount, 0) . ".",
+                        'ip_address' => ActivityLog::getClientIpv4($request),
+                    ]);
+                } else {
+                    $routing = $this->resolveDiscountRouting($user, $deal->sales_executive_id ? (int) $deal->sales_executive_id : null);
+                    $deal->pending_price_breakdown = [
+                        'breakdown' => $incomingBreakdown,
+                        'total_amount' => $incomingTotalAmount,
+                        'previous_total_amount' => $prevTotalAmount,
+                        'requested_by_name' => $user?->name ?? 'Staff',
+                    ];
+                    $deal->price_revision_status = $routing['approval_stage'];
+                    $deal->price_revision_requested_by = $user?->id;
+                    $deal->price_revision_manager_id = $routing['sales_manager_id'];
+                    $deal->price_revision_reason = $request->input('price_revision_reason') ?: 'Post-deal price revision requested';
+                    $deal->price_revision_action_at = now();
+
+                    $priceRevisionMessage = $routing['approval_stage'] === 'manager_pending'
+                        ? 'Deal updated. Price change request sent to Sales Manager for approval.'
+                        : 'Deal updated. Price change request sent to Super Admin for approval.';
+                }
+            }
+
+            $effectiveTotalForDiscount = (float) $deal->total_amount;
+
+            if ($hasDiscountInputs || $isSuperAdminActor && $priceChanged) {
+                $totalAmount = $effectiveTotalForDiscount;
 
                 if ($request->hasAny(['cash_discount', 'accessories_discount', 'other_discount'])) {
                     $cash = (float) ($validated['cash_discount'] ?? $deal->cash_discount ?? 0);
@@ -1120,7 +1194,7 @@ class DealController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Deal updated successfully',
+                'message' => $priceRevisionMessage ?? 'Deal updated successfully',
                 'data' => $deal,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
@@ -1543,6 +1617,185 @@ class DealController extends Controller
         }
 
         return ['sales_manager_id' => null, 'approval_stage' => 'admin_pending'];
+    }
+
+    /**
+     * Two-tier approval for post-deal price revision:
+     * Sales Executive -> Sales Manager ('manager_pending' -> 'admin_pending') -> Super Admin ('approved').
+     * Sales Manager -> Super Admin ('admin_pending' -> 'approved').
+     */
+    public function approvePriceRevision(Request $request, $id)
+    {
+        try {
+            $user = $this->currentAuthUser($request);
+            $deal = Deal::with('lead')->find($id);
+            if (!$deal) {
+                return response()->json(['status' => false, 'message' => 'Deal not found'], 404);
+            }
+
+            $stage = strtolower((string) ($deal->price_revision_status ?? 'none'));
+            if (!in_array($stage, ['manager_pending', 'admin_pending'], true) || empty($deal->pending_price_breakdown)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'No pending price revision request found for this deal.',
+                ], 422);
+            }
+
+            $isSuperAdmin = $this->isSuperAdminRole($user);
+            $isManager = $this->isSalesManagerRole($user);
+
+            if (!$isSuperAdmin && !$isManager) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Only Sales Manager or Super Admin can approve price revisions.',
+                ], 403);
+            }
+
+            if ($isManager && !$isSuperAdmin) {
+                if ($stage !== 'manager_pending') {
+                    return response()->json([
+                        'status' => false,
+                        'message' => 'This price revision is awaiting final Super Admin approval.',
+                    ], 403);
+                }
+                if (!$this->canAccessTeamRecord($user, $deal->sales_executive_id, $deal->created_by, $deal->lead?->assigned_to)) {
+                    return response()->json([
+                        'status' => false,
+                        'message' => 'You can only approve price revisions for your own team.',
+                    ], 403);
+                }
+
+                $deal->price_revision_status = 'admin_pending';
+                $deal->price_revision_action_at = now();
+                $deal->save();
+
+                ActivityLog::record([
+                    'user_id' => $user?->id,
+                    'module' => 'Deals',
+                    'action' => 'update',
+                    'detail' => "Deal #{$deal->deal_number} price revision approved by Sales Manager and forwarded to Super Admin.",
+                    'ip_address' => ActivityLog::getClientIpv4($request),
+                ]);
+
+                $deal->load(['lead', 'quotation', 'brand', 'salesExecutive', 'payments', 'latestDiscountApproval']);
+
+                return response()->json([
+                    'status' => true,
+                    'message' => 'Approved by Sales Manager and forwarded to Super Admin for final approval.',
+                    'data' => $deal,
+                ]);
+            }
+
+            // Super Admin final approval: only when stage is 'admin_pending'
+            if ($stage !== 'admin_pending') {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'This price revision must be approved by the Sales Manager first.',
+                ], 403);
+            }
+
+            $pending = $deal->pending_price_breakdown;
+            $prevTotal = (float) ($deal->total_amount ?? 0);
+            $newTotal = (float) ($pending['total_amount'] ?? $prevTotal);
+            $newBreakdown = $pending['breakdown'] ?? null;
+
+            $deal->total_amount = $newTotal;
+            if (is_array($newBreakdown)) {
+                $deal->price_breakdown = Deal::normalizePriceBreakdown($newBreakdown);
+            }
+            $deal->pending_price_breakdown = null;
+            $deal->price_revision_status = 'approved';
+            $deal->price_revision_reason = 'Approved by Super Admin (' . ($user?->name ?: 'Admin') . ')';
+            $deal->price_revision_action_at = now();
+            $deal->save();
+            $deal->recalculateFinancials();
+
+            ActivityLog::record([
+                'user_id' => $user?->id,
+                'module' => 'Deals',
+                'action' => 'update',
+                'detail' => "Deal #{$deal->deal_number} price revision approved by Super Admin (₹" . number_format($prevTotal, 0) . " -> ₹" . number_format($newTotal, 0) . ").",
+                'ip_address' => ActivityLog::getClientIpv4($request),
+            ]);
+
+            $deal->load(['lead', 'quotation', 'brand', 'salesExecutive', 'payments', 'latestDiscountApproval']);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Price revision approved and deal totals updated.',
+                'data' => $deal,
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('DealController@approvePriceRevision error: ' . $e->getMessage());
+            return response()->json(['status' => false, 'message' => 'Failed to approve price revision.'], 500);
+        }
+    }
+
+    /**
+     * Reject a pending post-deal price revision request.
+     */
+    public function rejectPriceRevision(Request $request, $id)
+    {
+        try {
+            $user = $this->currentAuthUser($request);
+            $deal = Deal::with('lead')->find($id);
+            if (!$deal) {
+                return response()->json(['status' => false, 'message' => 'Deal not found'], 404);
+            }
+
+            $stage = strtolower((string) ($deal->price_revision_status ?? 'none'));
+            if (!in_array($stage, ['manager_pending', 'admin_pending'], true)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'No pending price revision request found for this deal.',
+                ], 422);
+            }
+
+            $isSuperAdmin = $this->isSuperAdminRole($user);
+            $isManager = $this->isSalesManagerRole($user);
+
+            if (!$isSuperAdmin && !$isManager) {
+                return response()->json(['status' => false, 'message' => 'Unauthorized.'], 403);
+            }
+            if ($isManager && !$isSuperAdmin) {
+                if ($stage !== 'manager_pending' || !$this->canAccessTeamRecord($user, $deal->sales_executive_id, $deal->created_by, $deal->lead?->assigned_to)) {
+                    return response()->json(['status' => false, 'message' => 'Unauthorized for this price revision stage.'], 403);
+                }
+            } elseif ($isSuperAdmin && $stage !== 'admin_pending') {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'This price revision is awaiting Sales Manager review first.',
+                ], 403);
+            }
+
+            $actorRoleLabel = $isSuperAdmin ? 'Super Admin' : 'Sales Manager';
+            $actorName = $user?->name ?: $actorRoleLabel;
+            $reason = trim((string) ($request->input('reason') ?? ''));
+            $deal->pending_price_breakdown = null;
+            $deal->price_revision_status = 'rejected';
+            $deal->price_revision_reason = "Rejected by {$actorRoleLabel} ({$actorName})" . ($reason && $reason !== 'Price change rejected' ? " - {$reason}" : '');
+            $deal->price_revision_action_at = now();
+            $deal->save();
+
+            ActivityLog::record([
+                'user_id' => $user?->id,
+                'module' => 'Deals',
+                'action' => 'update',
+                'detail' => "Deal #{$deal->deal_number} price revision rejected. Reason: {$reason}",
+                'ip_address' => ActivityLog::getClientIpv4($request),
+            ]);
+
+            $deal->load(['lead', 'quotation', 'brand', 'salesExecutive', 'payments', 'latestDiscountApproval']);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Price revision request rejected.',
+                'data' => $deal,
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('DealController@rejectPriceRevision error: ' . $e->getMessage());
+            return response()->json(['status' => false, 'message' => 'Failed to reject price revision.'], 500);
+        }
     }
 
     /**
