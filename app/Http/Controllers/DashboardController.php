@@ -294,8 +294,10 @@ class DashboardController extends Controller
                         'total_leads' => $totalLeads,
                         'working_leads' => $workingLeads,
                         'new_leads' => $newLeads,
+                        'today_new_leads' => $this->countTodayNewLeads($leadBase),
                         'lead_growth' => ($leadGrowth >= 0 ? "↑ {$leadGrowth}%" : "↓ " . abs($leadGrowth) . "%"),
                         'total_follow_up' => $totalFollowUp,
+                        'today_follow_up' => $this->countTodayFollowUps($followUpBase),
                         'in_follow_up' => $totalFollowUp,
                         'today_bookings' => $todayBookings,
                         'month_bookings' => $monthBookings,
@@ -303,6 +305,7 @@ class DashboardController extends Controller
                         'total_deal_booking' => $totalDealBooking,
                         'total_lost' => $totalLost,
                         'total_drop' => $totalDrop,
+                        'total_drop_lost' => $totalDrop + $totalLost,
 
                         // Additional metric references
                         'active_quotes' => $activeQuotes,
@@ -643,14 +646,17 @@ class DashboardController extends Controller
                         'total_leads' => $totalLeads,
                         'working_leads' => $workingLeads,
                         'new_leads' => $newLeads,
+                        'today_new_leads' => $this->countTodayNewLeads($leadQuery),
                         'lead_growth' => ($leadGrowth >= 0 ? "↑ {$leadGrowth}%" : "↓ " . abs($leadGrowth) . "%"),
                         'total_follow_up' => $totalFollowUp,
+                        'today_follow_up' => $this->countTodayFollowUps($followUpQuery),
                         'today_bookings' => $todayBookings,
                         'month_bookings' => $monthBookings,
                         'total_quotation' => $totalQuotation,
                         'total_deal_booking' => $totalDealBooking,
                         'total_lost' => $totalLost,
                         'total_drop' => $totalDrop,
+                        'total_drop_lost' => $totalDrop + $totalLost,
                     ],
                     'pipeline' => [
                         'interested' => $countInterested,
@@ -884,14 +890,17 @@ class DashboardController extends Controller
                         'total_leads' => $totalLeads,
                         'working_leads' => $workingLeads,
                         'new_leads' => $newLeads,
+                        'today_new_leads' => $this->countTodayNewLeads(Lead::query()),
                         'lead_growth' => ($leadGrowth >= 0 ? "↑ {$leadGrowth}%" : "↓ " . abs($leadGrowth) . "%"),
                         'total_follow_up' => $totalFollowUp,
+                        'today_follow_up' => $this->countTodayFollowUps(LeadFollowUp::where(function ($q) { $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted'); })),
                         'today_bookings' => $todayBookings,
                         'month_bookings' => $monthBookings,
                         'total_quotation' => $totalQuotation,
                         'total_deal_booking' => $totalDealBooking,
                         'total_lost' => $totalLost,
                         'total_drop' => $totalDrop,
+                        'total_drop_lost' => $totalDrop + $totalLost,
                     ],
                     'unassigned_leads' => $unassignedLeads,
                     'recent_inquiries' => $recentInquiries,
@@ -1147,6 +1156,33 @@ class DashboardController extends Controller
                          ->where('status_name', 'not like', '%Lost%');
                   });
             })
+            ->count();
+    }
+
+    /**
+     * Count today's fresh inquiries (created today with New / empty status).
+     */
+    private function countTodayNewLeads($leadQuery): int
+    {
+        $today = Carbon::today()->toDateString();
+        return (clone $leadQuery)
+            ->whereDate('created_at', $today)
+            ->where(function ($q) {
+                $q->where('status_name', 'like', '%New%')
+                  ->orWhereNull('status_name')
+                  ->orWhere('status_name', '');
+            })
+            ->count();
+    }
+
+    /**
+     * Count today's logged follow-ups (matching FollowUpController date filter on follow_up_date).
+     */
+    private function countTodayFollowUps($followUpQuery): int
+    {
+        $today = Carbon::today()->toDateString();
+        return (clone $followUpQuery)
+            ->whereDate('follow_up_date', $today)
             ->count();
     }
 
