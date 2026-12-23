@@ -682,9 +682,23 @@ class DealController extends Controller
                 $initAmount = (float) ($initPay['amount'] ?? $request->input('initial_payment.amount') ?? $request->input('amount') ?? 0);
 
                 if ($initAmount > 0) {
-                    $autoClear = !empty($initPay['auto_clear']) 
-                        || !empty($request->input('initial_payment.auto_clear')) 
-                        || ($user && in_array(strtolower(str_replace(' ', '_', $user->role ?? '')), ['admin', 'super_admin', 'accountant', 'accounts_manager', 'cashier']));
+                    $actorRoleNorm = $user ? strtolower(str_replace([' ', '-'], '_', trim((string) $user->role))) : '';
+                    $isSuperAdminActor = in_array($actorRoleNorm, ['admin', 'super_admin'], true);
+                    $isAccountantActor = in_array($actorRoleNorm, ['accountant', 'accounts', 'accounts_manager', 'cashier'], true);
+
+                    if ($isSuperAdminActor) {
+                        $payApprovalStage = 'approved';
+                        $autoClear = true;
+                        $payApprovalNote = 'Approved by Super Admin (' . ($user?->name ?: 'Admin') . ')';
+                    } elseif ($isAccountantActor) {
+                        $payApprovalStage = 'admin_pending';
+                        $autoClear = false;
+                        $payApprovalNote = 'Submitted by Accountant (' . ($user?->name ?: 'Accountant') . '), pending Super Admin';
+                    } else {
+                        $payApprovalStage = 'accountant_pending';
+                        $autoClear = false;
+                        $payApprovalNote = 'Pending Accountant approval';
+                    }
 
                     $transactionRef = $initPay['transaction_reference'] 
                         ?? $initPay['reference'] 
@@ -746,6 +760,8 @@ class DealController extends Controller
                         'bank_name' => $bankName,
                         'received_by' => $receivedBy,
                         'status' => $autoClear ? 'cleared' : 'pending',
+                        'approval_stage' => $payApprovalStage,
+                        'approval_action_note' => $payApprovalNote,
                         'notes' => $initPay['notes'] ?? $request->input('initial_payment.notes') ?? 'Initial booking token advance payment',
                         'recorded_by' => $user?->id,
                         'recorded_by_name' => $user?->name,
