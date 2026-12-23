@@ -349,17 +349,17 @@ class KmLogController extends Controller
     }
 
     /**
-     * Store a new KM entry (Restricted strictly to Sales Executives; locks active per-KM rate).
+     * Store a new KM entry (Sales Executives & Sales Managers; locks active per-KM rate).
      */
     public function store(Request $request)
     {
         try {
             $user = $this->currentAuthUser($request);
 
-            if (!$this->isSalesExecutiveRole($user)) {
+            if (!$this->isSalesExecutiveRole($user) && !$this->isSalesManagerRole($user)) {
                 return response()->json([
                     'status' => false,
-                    'message' => 'Only Sales Executives can log KM travel entries.',
+                    'message' => 'Only Sales Executives and Sales Managers can log KM travel entries.',
                 ], 403);
             }
 
@@ -464,7 +464,7 @@ class KmLogController extends Controller
             }
 
             $canModify = $this->isSuperAdminRole($user)
-                || ($this->isSalesExecutiveRole($user) && (int) $log->user_id === (int) $user?->id);
+                || (($this->isSalesExecutiveRole($user) || $this->isSalesManagerRole($user)) && (int) $log->user_id === (int) $user?->id);
 
             if (!$canModify) {
                 return response()->json([
@@ -535,7 +535,7 @@ class KmLogController extends Controller
             }
 
             $canDelete = $this->isSuperAdminRole($user)
-                || ($this->isSalesExecutiveRole($user) && (int) $log->user_id === (int) $user?->id);
+                || (($this->isSalesExecutiveRole($user) || $this->isSalesManagerRole($user)) && (int) $log->user_id === (int) $user?->id);
 
             if (!$canDelete) {
                 return response()->json([
