@@ -692,20 +692,10 @@ class QuotationController extends Controller
                 'sent_at' => now(),
             ]);
 
-            // Add one entry in lead follow-up & update lead status to 'Quotation Sent'
+            // Update lead status to 'Quotation Sent'
             if ($quotation->lead_id) {
                 $lead = Lead::find($quotation->lead_id);
                 if ($lead) {
-                    LeadFollowUp::create([
-                        'lead_id' => $lead->id,
-                        'user_id' => $user?->id ?? ($quotation->created_by ?? ($lead->assigned_to ?? 1)),
-                        'follow_up_date' => now()->toDateString(),
-                        'follow_up_time' => now()->format('h:i A'),
-                        'type' => 'Email',
-                        'notes' => "Quotation Sent: Official Quotation #{$quotation->quotation_number} emailed to {$recipientEmail} for {$quotation->subject} (Grand Total: ₹" . number_format($quotation->grand_total, 2) . ").",
-                        'status' => 'Quotation Sent',
-                    ]);
-
                     $quotationSentStatus = LeadStatus::where('name', 'Quotation Sent')->first();
                     $lead->update([
                         'status_name' => 'Quotation Sent',

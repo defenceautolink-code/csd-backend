@@ -25,6 +25,8 @@ class DealPayment extends Model
         'payment_proof_path',
         'received_by',
         'status',
+        'approval_stage',
+        'approval_action_note',
         'notes',
         'rejection_reason',
         'recorded_by',

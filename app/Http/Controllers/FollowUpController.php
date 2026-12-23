@@ -507,12 +507,11 @@ class FollowUpController extends Controller
                 $outcomeStr = 'Quotation Sent';
             }
 
-            $followUp = LeadFollowUp::create([
+            $followUpData = [
                 'lead_id' => $lead->id,
                 'user_id' => $userId,
                 'follow_up_date' => $request->filled('follow_up_date') ? date('Y-m-d', strtotime($request->follow_up_date)) : Carbon::today()->toDateString(),
                 'follow_up_time' => $request->filled('follow_up_time') ? $request->follow_up_time : Carbon::now()->format('h:i A'),
-                'type' => $request->filled('type') ? $request->type : 'Phone Call',
                 'notes' => $request->notes,
                 'next_follow_up_date' => $request->filled('next_follow_up_date') ? date('Y-m-d', strtotime($request->next_follow_up_date)) : null,
                 'next_follow_up_time' => $request->next_follow_up_time,
@@ -520,7 +519,12 @@ class FollowUpController extends Controller
                 'is_discount_requested' => false,
                 'discount_amount' => null,
                 'proposed_price' => null,
-            ]);
+            ];
+            if ($request->filled('type')) {
+                $followUpData['type'] = $request->type;
+            }
+
+            $followUp = LeadFollowUp::create($followUpData);
 
             // Automatically transition lead status
             if ($lead) {

@@ -327,19 +327,6 @@ class DiscountApprovalController extends Controller
                         $approval->status = 'pending';
                         $approval->save();
 
-                        $dealNum = $approval->deal?->deal_number ? " for Deal #{$approval->deal->deal_number}" : '';
-                        LeadFollowUp::create([
-                            'lead_id' => $lead->id,
-                            'user_id' => $userId ?? $lead->assigned_to ?? 1,
-                            'user_name' => $actorName,
-                            'follow_up_date' => now()->format('Y-m-d'),
-                            'follow_up_time' => now()->format('H:i:s'),
-                            'type' => 'Discount Pending',
-                            'notes' => "Level-1 Discount (₹" . number_format((float) $approval->discount_amount, 2) . "){$dealNum} approved by Sales Manager {$actorName}. Forwarded to Super Admin for final approval.",
-                            'next_follow_up_date' => null,
-                            'status' => 'Discount Pending',
-                        ]);
-
                         $actionMessage = 'Discount approved at Manager level and forwarded to Super Admin for final approval.';
                         return;
                     }
@@ -440,18 +427,6 @@ class DiscountApprovalController extends Controller
                 'discount_approval_status' => 'approved',
                 'approved_discount' => (float) $approval->discount_amount,
             ]);
-
-            LeadFollowUp::create([
-                'lead_id' => $lead->id,
-                'user_id' => $userId ?? $lead->assigned_to ?? 1,
-                'user_name' => $actorName,
-                'follow_up_date' => now()->format('Y-m-d'),
-                'follow_up_time' => now()->format('H:i:s'),
-                'type' => 'Deal Converted',
-                'notes' => "Discount (₹" . number_format((float) $approval->discount_amount, 2) . "{$accNoteSuffix}) approved by {$actorName}. Deal #{$deal->deal_number} is now Booking Done.",
-                'next_follow_up_date' => null,
-                'status' => 'Booking Done',
-            ]);
             return;
         }
 
@@ -497,18 +472,6 @@ class DiscountApprovalController extends Controller
                 'status_name' => 'Booking Done',
                 'discount_approval_status' => 'rejected',
                 'approved_discount' => 0.00,
-            ]);
-
-            LeadFollowUp::create([
-                'lead_id' => $lead->id,
-                'user_id' => $userId ?? $lead->assigned_to ?? 1,
-                'user_name' => $actorName,
-                'follow_up_date' => now()->format('Y-m-d'),
-                'follow_up_time' => now()->format('H:i:s'),
-                'type' => 'Deal Converted',
-                'notes' => "Discount (₹" . number_format((float) $approval->discount_amount, 2) . ") rejected by {$actorRoleLabel} ({$actorName}). Deal #{$deal->deal_number} restored to original price (₹" . number_format((float) $deal->total_amount, 2) . ").",
-                'next_follow_up_date' => null,
-                'status' => 'Booking Done',
             ]);
             return;
         }

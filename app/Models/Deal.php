@@ -264,9 +264,13 @@ class Deal extends Model
         $discountAmount = (float) ($this->discount_amount ?? 0);
         $netAmount = max(0.0, $totalAmount - $discountAmount);
 
-        // Sum payment receipts (all non-rejected, non-bounced payments count towards total paid)
+        // Sum payment receipts (all non-rejected, non-bounced, approved payments count towards total paid)
         $totalPaid = (float) $this->payments()
             ->whereNotIn('status', ['rejected', 'bounced'])
+            ->where(function ($q) {
+                $q->whereNull('approval_stage')
+                  ->orWhere('approval_stage', 'approved');
+            })
             ->sum('amount');
 
         if ($this->deal_status === 'cancelled') {

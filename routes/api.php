@@ -221,6 +221,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('payments/stats', [DealPaymentController::class, 'stats']);
     Route::get('payments/pending-clearance', [DealPaymentController::class, 'getPendingClearances']);
     Route::post('payments/{id}/verify', [DealPaymentController::class, 'verify']);
+    Route::post('payments/{id}/invoice-approve', [DealPaymentController::class, 'approveInvoice']);
+    Route::post('payments/{id}/invoice-reject', [DealPaymentController::class, 'rejectInvoice']);
     Route::apiResource('payments', DealPaymentController::class);
 
     // Expense Master & Expense Tracking API Routes

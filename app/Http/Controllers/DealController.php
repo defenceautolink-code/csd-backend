@@ -34,7 +34,7 @@ class DealController extends Controller
                 'salesExecutive:id,name,email,role',
                 'latestDiscountApproval',
                 'payments' => function ($q) {
-                    $q->select('id', 'deal_id', 'receipt_number', 'payment_type', 'amount', 'payment_date', 'payment_mode', 'invoice_no', 'transaction_reference', 'bank_name', 'cheque_date', 'cheque_status', 'received_by', 'status', 'notes', 'recorded_by', 'recorded_by_name', 'verified_by', 'verified_by_name', 'verified_at')
+                    $q->select('id', 'deal_id', 'receipt_number', 'payment_type', 'amount', 'payment_date', 'payment_mode', 'invoice_no', 'transaction_reference', 'bank_name', 'cheque_date', 'cheque_status', 'received_by', 'status', 'approval_stage', 'approval_action_note', 'notes', 'recorded_by', 'recorded_by_name', 'verified_by', 'verified_by_name', 'verified_at')
                       ->orderBy('payment_date', 'desc')
                       ->orderBy('id', 'desc');
                 },
@@ -637,18 +637,6 @@ class DealController extends Controller
                     $lead->requested_discount = $discountAmount;
                     $lead->approved_discount = 0.00;
                     $lead->save();
-
-                    LeadFollowUp::create([
-                        'lead_id' => $lead->id,
-                        'user_id' => $user?->id ?? $lead->assigned_to ?? \App\Models\User::first()?->id ?? 1,
-                        'user_name' => $user?->name ?? 'System',
-                        'follow_up_date' => now()->format('Y-m-d'),
-                        'follow_up_time' => now()->format('H:i:s'),
-                        'type' => 'Discount Pending',
-                        'notes' => "Deal #{$deal->deal_number} created with discount request (Cash: ₹" . number_format($cashDiscount, 0) . ", Accessories: {$accDisplay}, Other: ₹" . number_format($otherDiscount, 0) . "). Pending {$pendingNoteTarget} for Deal Won.",
-                        'next_follow_up_date' => null,
-                        'status' => 'Discount Pending',
-                    ]);
                 } else {
                     // No discount OR direct Super Admin conversion with discount -> immediate Booking Done (auto-approved)
                     $bookingDoneStatus = \App\Models\LeadStatus::firstOrCreate(
@@ -992,6 +980,8 @@ class DealController extends Controller
             $prevTotalAmount = (float) ($deal->total_amount ?? 0);
             $prevPriceBreakdown = is_array($deal->price_breakdown) ? $deal->price_breakdown : null;
 
+            $prevDealStatus = strtolower((string) ($deal->deal_status ?? ''));
+
             $fillData = $validated;
             unset($fillData['total_amount'], $fillData['price_breakdown'], $fillData['price_revision_reason']);
             $deal->fill($fillData);
@@ -1178,6 +1168,38 @@ class DealController extends Controller
 
             $deal->save();
             $deal->recalculateFinancials();
+
+            $newDealStatus = strtolower((string) ($deal->deal_status ?? ''));
+            if ($newDealStatus === 'delivered' && $prevDealStatus !== 'delivered' && $deal->lead_id) {
+                $deliveredLeadStatus = LeadStatus::firstOrCreate(
+                    ['name' => 'Delivered'],
+                    ['status' => 'Active']
+                );
+                if ($deal->lead) {
+                    $deal->lead->update([
+                        'status_id' => $deliveredLeadStatus->id,
+                        'status_name' => 'Delivered',
+                    ]);
+                }
+
+                $alreadyDeliveredLogged = LeadFollowUp::where('lead_id', $deal->lead_id)
+                    ->where('type', 'System / Delivered')
+                    ->where('notes', 'like', "%#{$deal->deal_number}%")
+                    ->exists();
+
+                if (!$alreadyDeliveredLogged) {
+                    LeadFollowUp::create([
+                        'lead_id' => $deal->lead_id,
+                        'user_id' => $user?->id ?? $deal->sales_executive_id ?? $deal->lead?->assigned_to ?? \App\Models\User::first()?->id ?? 1,
+                        'follow_up_date' => now()->toDateString(),
+                        'follow_up_time' => now()->format('h:i A'),
+                        'type' => 'System / Delivered',
+                        'notes' => "Deal #{$deal->deal_number} marked as Delivered." . ($deal->actual_delivery_date ? " Delivery Date: {$deal->actual_delivery_date}." : ""),
+                        'next_follow_up_date' => null,
+                        'status' => 'Delivered',
+                    ]);
+                }
+            }
 
             if (isset($validated['deal_status']) && strtolower($validated['deal_status']) === 'cancelled') {
                 $this->deleteLinkedInsurances($deal);
@@ -1485,7 +1507,8 @@ class DealController extends Controller
                         'follow_up_date' => now()->toDateString(),
                         'follow_up_time' => now()->format('h:i A'),
                         'type' => 'System / Deal Cancellation',
-                        'outcome' => 'Deal Cancelled / Money Returned',
+                        'status' => 'Lost to Competitor / Lost of Lead',
+                        'outcome' => 'Lost to Competitor / Lost of Lead',
                         'notes' => $cancellationLog,
                     ]);
                 }
@@ -1709,6 +1732,38 @@ class DealController extends Controller
             $deal->price_revision_action_at = now();
             $deal->save();
             $deal->recalculateFinancials();
+
+            $newDealStatus = strtolower((string) ($deal->deal_status ?? ''));
+            if ($newDealStatus === 'delivered' && $prevDealStatus !== 'delivered' && $deal->lead_id) {
+                $deliveredLeadStatus = LeadStatus::firstOrCreate(
+                    ['name' => 'Delivered'],
+                    ['status' => 'Active']
+                );
+                if ($deal->lead) {
+                    $deal->lead->update([
+                        'status_id' => $deliveredLeadStatus->id,
+                        'status_name' => 'Delivered',
+                    ]);
+                }
+
+                $alreadyDeliveredLogged = LeadFollowUp::where('lead_id', $deal->lead_id)
+                    ->where('type', 'System / Delivered')
+                    ->where('notes', 'like', "%#{$deal->deal_number}%")
+                    ->exists();
+
+                if (!$alreadyDeliveredLogged) {
+                    LeadFollowUp::create([
+                        'lead_id' => $deal->lead_id,
+                        'user_id' => $user?->id ?? $deal->sales_executive_id ?? $deal->lead?->assigned_to ?? \App\Models\User::first()?->id ?? 1,
+                        'follow_up_date' => now()->toDateString(),
+                        'follow_up_time' => now()->format('h:i A'),
+                        'type' => 'System / Delivered',
+                        'notes' => "Deal #{$deal->deal_number} marked as Delivered." . ($deal->actual_delivery_date ? " Delivery Date: {$deal->actual_delivery_date}." : ""),
+                        'next_follow_up_date' => null,
+                        'status' => 'Delivered',
+                    ]);
+                }
+            }
 
             ActivityLog::record([
                 'user_id' => $user?->id,

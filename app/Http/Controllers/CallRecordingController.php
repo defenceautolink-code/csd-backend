@@ -38,6 +38,14 @@ class CallRecordingController extends Controller
         return $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
     }
 
+    private function callFollowUpSumSql(): string
+    {
+        return 'SUM(CASE WHEN ('
+            . '(LOWER(COALESCE(type, "")) LIKE "%call%" OR LOWER(COALESCE(type, "")) LIKE "%telephonic%")'
+            . ' AND LOWER(TRIM(COALESCE(status, ""))) IN ("interested / call back", "quotation requested", "negotiation / price discussion")'
+            . ') THEN 1 ELSE 0 END) as call_follow_ups';
+    }
+
     /**
      * List call recordings (scoped to self for staff, all for Admin & Sales Manager).
      */
@@ -208,7 +216,7 @@ class CallRecordingController extends Controller
                 $applyFollowUpDate($followUpsBase);
 
                 $fuAgg = (clone $followUpsBase)
-                    ->selectRaw('COUNT(*) as total_follow_ups, SUM(CASE WHEN (LOWER(COALESCE(type, "")) LIKE "%call%" OR LOWER(COALESCE(type, "")) LIKE "%telephonic%") THEN 1 ELSE 0 END) as call_follow_ups')
+                    ->selectRaw('COUNT(*) as total_follow_ups, ' . $this->callFollowUpSumSql())
                     ->first();
 
                 $totalFollowUps = (int) ($fuAgg->total_follow_ups ?? 0);
@@ -224,7 +232,7 @@ class CallRecordingController extends Controller
 
                 // Per-date breakdown across follow-ups & recordings
                 $fuByDate = (clone $followUpsBase)
-                    ->selectRaw('DATE(follow_up_date) as day_date, COUNT(*) as total_follow_ups, SUM(CASE WHEN (LOWER(COALESCE(type, "")) LIKE "%call%" OR LOWER(COALESCE(type, "")) LIKE "%telephonic%") THEN 1 ELSE 0 END) as call_follow_ups')
+                    ->selectRaw('DATE(follow_up_date) as day_date, COUNT(*) as total_follow_ups, ' . $this->callFollowUpSumSql())
                     ->groupByRaw('DATE(follow_up_date)')
                     ->get()
                     ->keyBy('day_date');
@@ -362,7 +370,7 @@ class CallRecordingController extends Controller
                     });
                 $applyFollowUpDate($fuQuery);
                 $fuGrouped = $fuQuery
-                    ->selectRaw('user_id, DATE(follow_up_date) as day_date, COUNT(*) as total_follow_ups, SUM(CASE WHEN (LOWER(COALESCE(type, "")) LIKE "%call%" OR LOWER(COALESCE(type, "")) LIKE "%telephonic%") THEN 1 ELSE 0 END) as call_follow_ups')
+                    ->selectRaw('user_id, DATE(follow_up_date) as day_date, COUNT(*) as total_follow_ups, ' . $this->callFollowUpSumSql())
                     ->groupByRaw('user_id, DATE(follow_up_date)')
                     ->get();
 
@@ -495,7 +503,7 @@ class CallRecordingController extends Controller
                     ->where(function ($q) {
                         $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
                     })
-                    ->selectRaw('user_id, DATE(follow_up_date) as day_date, COUNT(*) as total_follow_ups, SUM(CASE WHEN (LOWER(COALESCE(type, "")) LIKE "%call%" OR LOWER(COALESCE(type, "")) LIKE "%telephonic%") THEN 1 ELSE 0 END) as call_follow_ups')
+                    ->selectRaw('user_id, DATE(follow_up_date) as day_date, COUNT(*) as total_follow_ups, ' . $this->callFollowUpSumSql())
                     ->groupByRaw('user_id, DATE(follow_up_date)')
                     ->get();
 

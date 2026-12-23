@@ -67,6 +67,16 @@ class DealPaymentController extends Controller
                 }
             }
 
+            // Filter by 2-tier Invoice Approval Stage (accountant_pending, admin_pending, approved, rejected)
+            if ($request->filled('approval_stage')) {
+                $stageReq = trim((string) $request->approval_stage);
+                if ($stageReq === 'pending') {
+                    $query->whereIn('approval_stage', ['accountant_pending', 'admin_pending']);
+                } else {
+                    $query->where('approval_stage', $stageReq);
+                }
+            }
+
             // Filter by Payment Type (token_advance, down_payment, bank_finance, exchange_bonus, balance_payment, refund)
             if ($request->filled('payment_type')) {
                 $query->where('payment_type', $request->payment_type);
@@ -333,9 +343,30 @@ class DealPaymentController extends Controller
                 $proofPath = $file->storeAs('payment_proofs', $filename, 'public');
             }
 
-            // Auto-clear logic: If user is Accountant/Admin or requested auto_clear with authority
-            $isAccountantOrAdmin = $user && in_array(strtolower(str_replace(' ', '_', $user->role)), ['admin', 'super_admin', 'accountant', 'accounts_manager', 'cashier']);
-            $shouldClear = (!empty($validated['auto_clear']) && $isAccountantOrAdmin) || ($validated['payment_mode'] === 'cash' && $isAccountantOrAdmin);
+            // 2-Tier Invoice Approval Routing:
+            // Super Admin -> approved immediately
+            // Accountant -> admin_pending (goes to Super Admin)
+            // Sales Executive / Sales Manager / Backoffice -> accountant_pending (Accountant first, then Super Admin)
+            $roleNorm = $user ? strtolower(str_replace([' ', '-'], '_', trim((string) $user->role))) : '';
+            $isSuperAdminActor = in_array($roleNorm, ['admin', 'super_admin'], true);
+            $isAccountantActor = in_array($roleNorm, ['accountant', 'accounts', 'accounts_manager', 'cashier'], true);
+
+            if ($isSuperAdminActor) {
+                $approvalStage = 'approved';
+                $shouldClear = true;
+                $approvalNote = 'Approved by Super Admin (' . ($user?->name ?: 'Admin') . ')';
+                $responseMessage = 'Payment & invoice recorded and approved!';
+            } elseif ($isAccountantActor) {
+                $approvalStage = 'admin_pending';
+                $shouldClear = false;
+                $approvalNote = 'Submitted by Accountant (' . ($user?->name ?: 'Accountant') . '), pending Super Admin';
+                $responseMessage = 'Invoice recorded and sent to Super Admin for approval.';
+            } else {
+                $approvalStage = 'accountant_pending';
+                $shouldClear = false;
+                $approvalNote = 'Pending Accountant approval';
+                $responseMessage = 'Invoice recorded and sent to Accountant for approval.';
+            }
 
             $payment = DealPayment::create([
                 'receipt_number' => DealPayment::generateReceiptNumber(),
@@ -349,10 +380,12 @@ class DealPaymentController extends Controller
                 'transaction_reference' => $validated['transaction_reference'] ?? null,
                 'bank_name' => $validated['bank_name'] ?? null,
                 'cheque_date' => $validated['cheque_date'] ?? null,
-                'cheque_status' => $validated['payment_mode'] === 'cheque' ? 'pending_clearance' : null,
+                'cheque_status' => $validated['payment_mode'] === 'cheque' ? ($shouldClear ? 'cleared' : 'pending_clearance') : null,
                 'payment_proof_path' => $proofPath,
                 'received_by' => $validated['received_by'] ?? null,
                 'status' => $shouldClear ? 'cleared' : 'pending',
+                'approval_stage' => $approvalStage,
+                'approval_action_note' => $approvalNote,
                 'notes' => $validated['notes'] ?? null,
                 'recorded_by' => $user?->id,
                 'recorded_by_name' => $user?->name,
@@ -369,7 +402,7 @@ class DealPaymentController extends Controller
 
             return response()->json([
                 'status' => true,
-                'message' => 'Payment & invoice recorded successfully!',
+                'message' => $responseMessage,
                 'data' => [
                     'payment' => $payment,
                     'invoice_no' => $payment->invoice_no,
@@ -752,6 +785,158 @@ class DealPaymentController extends Controller
                 'status' => false,
                 'message' => 'Failed to fetch invoice stats: ' . $e->getMessage(),
             ], 500);
+        }
+    }
+
+    /**
+     * Two-tier approval for Generated Invoices / Payments:
+     * Accountant approves 'accountant_pending' -> 'admin_pending'.
+     * Super Admin approves 'admin_pending' -> 'approved' (clears payment & updates deal balance).
+     */
+    public function approveInvoice(Request $request, $id)
+    {
+        try {
+            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+            $payment = DealPayment::with('deal')->find($id);
+            if (!$payment) {
+                return response()->json(['status' => false, 'message' => 'Invoice / payment not found'], 404);
+            }
+
+            $stage = strtolower((string) ($payment->approval_stage ?? 'approved'));
+            if (!in_array($stage, ['accountant_pending', 'admin_pending'], true)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'This invoice is not pending approval.',
+                ], 422);
+            }
+
+            $roleNorm = $user ? strtolower(str_replace([' ', '-'], '_', trim((string) $user->role))) : '';
+            $isSuperAdmin = in_array($roleNorm, ['admin', 'super_admin'], true);
+            $isAccountant = in_array($roleNorm, ['accountant', 'accounts', 'accounts_manager', 'cashier'], true);
+
+            if (!$isSuperAdmin && !$isAccountant) {
+                return response()->json(['status' => false, 'message' => 'Unauthorized to approve invoices.'], 403);
+            }
+
+            if ($isAccountant && !$isSuperAdmin) {
+                if ($stage !== 'accountant_pending') {
+                    return response()->json([
+                        'status' => false,
+                        'message' => 'This invoice is already forwarded to Super Admin.',
+                    ], 403);
+                }
+
+                $payment->approval_stage = 'admin_pending';
+                $payment->approval_action_note = 'Approved by Accountant (' . ($user?->name ?: 'Accountant') . '), pending Super Admin';
+                $payment->save();
+
+                $payment->load(['deal', 'lead', 'recordedBy', 'verifiedBy']);
+
+                return response()->json([
+                    'status' => true,
+                    'message' => 'Approved by Accountant and forwarded to Super Admin for final approval.',
+                    'data' => $payment,
+                ]);
+            }
+
+            // Super Admin final approval: only when stage is 'admin_pending'
+            if ($stage !== 'admin_pending') {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'This invoice must be approved by Accountant first.',
+                ], 403);
+            }
+
+            $payment->approval_stage = 'approved';
+            $payment->status = 'cleared';
+            $payment->verified_by = $user?->id;
+            $payment->verified_by_name = $user?->name ?: 'Super Admin';
+            $payment->verified_at = now();
+            $payment->rejection_reason = null;
+            $payment->approval_action_note = 'Approved by Super Admin (' . ($user?->name ?: 'Admin') . ')';
+            if ($payment->payment_mode === 'cheque') {
+                $payment->cheque_status = 'cleared';
+            }
+            $payment->save();
+
+            if ($payment->deal) {
+                $payment->deal->recalculateFinancials();
+            }
+
+            $payment->load(['deal', 'lead', 'recordedBy', 'verifiedBy']);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Invoice approved by Super Admin and deal balance updated.',
+                'data' => $payment,
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('DealPaymentController@approveInvoice error: ' . $e->getMessage());
+            return response()->json(['status' => false, 'message' => 'Failed to approve invoice.'], 500);
+        }
+    }
+
+    /**
+     * Reject a pending Generated Invoice / Payment at Accountant or Super Admin stage.
+     */
+    public function rejectInvoice(Request $request, $id)
+    {
+        try {
+            $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
+            $payment = DealPayment::with('deal')->find($id);
+            if (!$payment) {
+                return response()->json(['status' => false, 'message' => 'Invoice / payment not found'], 404);
+            }
+
+            $stage = strtolower((string) ($payment->approval_stage ?? 'approved'));
+            if (!in_array($stage, ['accountant_pending', 'admin_pending'], true)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'This invoice is not pending approval.',
+                ], 422);
+            }
+
+            $roleNorm = $user ? strtolower(str_replace([' ', '-'], '_', trim((string) $user->role))) : '';
+            $isSuperAdmin = in_array($roleNorm, ['admin', 'super_admin'], true);
+            $isAccountant = in_array($roleNorm, ['accountant', 'accounts', 'accounts_manager', 'cashier'], true);
+
+            if (!$isSuperAdmin && !$isAccountant) {
+                return response()->json(['status' => false, 'message' => 'Unauthorized to reject invoices.'], 403);
+            }
+            if ($isAccountant && !$isSuperAdmin && $stage !== 'accountant_pending') {
+                return response()->json(['status' => false, 'message' => 'Unauthorized for this approval stage.'], 403);
+            }
+            if ($isSuperAdmin && $stage !== 'admin_pending') {
+                return response()->json(['status' => false, 'message' => 'This invoice must be reviewed by Accountant first.'], 403);
+            }
+
+            $actorRoleLabel = $isSuperAdmin ? 'Super Admin' : 'Accountant';
+            $actorName = $user?->name ?: $actorRoleLabel;
+            $reason = trim((string) ($request->input('reason') ?? ''));
+
+            $payment->approval_stage = 'rejected';
+            $payment->status = 'rejected';
+            $payment->rejection_reason = $reason ?: 'Invoice rejected';
+            $payment->approval_action_note = "Rejected by {$actorRoleLabel} ({$actorName})" . ($reason && $reason !== 'Invoice rejected' ? " - {$reason}" : '');
+            $payment->verified_by = $user?->id;
+            $payment->verified_by_name = $actorName;
+            $payment->verified_at = now();
+            $payment->save();
+
+            if ($payment->deal) {
+                $payment->deal->recalculateFinancials();
+            }
+
+            $payment->load(['deal', 'lead', 'recordedBy', 'verifiedBy']);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Invoice rejected.',
+                'data' => $payment,
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('DealPaymentController@rejectInvoice error: ' . $e->getMessage());
+            return response()->json(['status' => false, 'message' => 'Failed to reject invoice.'], 500);
         }
     }
 }
