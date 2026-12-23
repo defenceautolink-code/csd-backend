@@ -480,7 +480,7 @@ class FollowUpController extends Controller
                 'follow_up_date' => 'nullable|date',
                 'follow_up_time' => 'nullable|string|max:50',
                 'type' => 'nullable|string|max:100',
-                'notes' => 'nullable|string|max:5000',
+                'notes' => 'required|string|max:5000',
                 'next_follow_up_date' => 'nullable|date',
                 'next_follow_up_time' => 'nullable|string|max:50',
                 'status' => 'required|string|max:100',
@@ -491,6 +491,18 @@ class FollowUpController extends Controller
                 'proposed_price' => 'nullable|numeric|min:0',
                 'reason' => 'nullable|string|max:5000',
             ]);
+
+            $followUpDateStr = $request->filled('follow_up_date') ? date('Y-m-d', strtotime($request->follow_up_date)) : Carbon::today()->toDateString();
+            if ($request->filled('next_follow_up_date')) {
+                $nextDateStr = date('Y-m-d', strtotime($request->next_follow_up_date));
+                $minAllowedNextDate = max($followUpDateStr, Carbon::today()->toDateString());
+                if ($nextDateStr < $minAllowedNextDate) {
+                    return response()->json([
+                        'status' => false,
+                        'message' => 'Next follow-up date cannot be earlier than follow-up date or today.',
+                    ], 422);
+                }
+            }
 
             $userId = $user ? $user->id : ($lead->assigned_to ?? User::first()?->id);
 
