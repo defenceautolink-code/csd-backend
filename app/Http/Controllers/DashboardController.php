@@ -74,57 +74,21 @@ class DashboardController extends Controller
                 ? round((($leadsThisMonth - $leadsLastMonth) / $leadsLastMonth) * 100)
                 : ($leadsThisMonth > 0 ? 100 : 0);
 
-            // 2. Follow-Up Outcome Pipeline Stages (Each customer counted by their LATEST follow-up outcome only)
-            $followUpBase = LeadFollowUp::where(function ($q) {
-                $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
-            });
+            // 2. Follow-Up Outcome Pipeline Stages (Each active customer counted by their LATEST follow-up outcome only)
+            $followUpBase = LeadFollowUp::whereHas('lead')
+                ->where(function ($q) {
+                    $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
+                });
             $this->applyUserOrLeadScope($followUpBase, $user, 'user_id', 'lead', false);
 
-            $latestFollowUpIds = (clone $followUpBase)
-                ->selectRaw('MAX(id) as latest_id')
-                ->groupBy(DB::raw('COALESCE(lead_id, id)'))
-                ->pluck('latest_id');
-
-            $pipelineFollowUps = LeadFollowUp::whereIn('id', $latestFollowUpIds);
-
-            // 1) Interested / Call Back
-            $countInterested = (clone $pipelineFollowUps)->where(function ($q) {
-                $q->where('status', 'like', '%Interested%')
-                  ->orWhere('status', 'like', '%Call Back%');
-            })->count();
-
-            // 2) Delivered / Quotation Requested
-            $countQuotationReq = (clone $pipelineFollowUps)->where(function ($q) {
-                $q->where('status', 'like', '%Delivered%')
-                  ->orWhere('status', 'like', '%Quotation%')
-                  ->orWhere('status', 'like', '%Quote%')
-                  ->orWhere('status', 'like', '%Sent%');
-            })->count();
-
-            // 3) Negotiation / Price Discussion
-            $countNegotiation = (clone $pipelineFollowUps)->where(function ($q) {
-                $q->where('status', 'like', '%Negotiation%')
-                  ->orWhere('status', 'like', '%Price%');
-            })->count();
-
-            // 4) Not Reachable / Busy
-            $countNotReachable = (clone $pipelineFollowUps)->where(function ($q) {
-                $q->where('status', 'like', '%Not Reachable%')
-                  ->orWhere('status', 'like', '%Busy%');
-            })->count();
-
-            // 5) Lost to Competitor / Lost of Lead
-            $countLost = (clone $pipelineFollowUps)->where(function ($q) {
-                $q->where('status', 'like', '%Lost%');
-            })->count();
-
-            // 6) Deal Won / Booking
-            $countDealWon = (clone $pipelineFollowUps)->where(function ($q) {
-                $q->where('status', 'like', '%Deal%')
-                  ->orWhere('status', 'like', '%Booking%')
-                  ->orWhere('status', 'like', '%Won%')
-                  ->orWhere('status', 'like', '%Completed%');
-            })->count();
+            $pipelineCounts = $this->computeFollowUpPipeline($followUpBase);
+            $countInterested = $pipelineCounts['interested'];
+            $countQuotationReq = $pipelineCounts['quotation_requested'];
+            $countDelivered = $pipelineCounts['delivered'];
+            $countNegotiation = $pipelineCounts['negotiation'];
+            $countNotReachable = $pipelineCounts['not_reachable'];
+            $countLost = $pipelineCounts['lost'];
+            $countDealWon = $pipelineCounts['deal_won'];
 
             // 1) Total Follow-Up: match exact Leads filter (?status=Follow-up) so dashboard count == filtered leads count
             $totalFollowUp = $this->countFollowUpLeads($leadBase);
@@ -320,6 +284,7 @@ class DashboardController extends Controller
                     'pipeline' => [
                         // Task 3: Screenshot 3 follow-up outcome statuses
                         'interested' => $countInterested,
+                        'delivered' => $countDelivered,
                         'quotation_requested' => $countQuotationReq,
                         'negotiation' => $countNegotiation,
                         'not_reachable' => $countNotReachable,
@@ -382,9 +347,10 @@ class DashboardController extends Controller
             $leadQuery = Lead::where('assigned_to', $targetUserId);
 
             // 2. Follow-Up Base Query
-            $followUpQuery = LeadFollowUp::where(function ($q) {
-                $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
-            })->where(function ($q) use ($targetUserId) {
+            $followUpQuery = LeadFollowUp::whereHas('lead')
+                ->where(function ($q) {
+                    $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
+                })->where(function ($q) use ($targetUserId) {
                 $q->where('user_id', $targetUserId)
                   ->orWhereHas('lead', function ($lq) use ($targetUserId) {
                       $lq->where('assigned_to', $targetUserId);
@@ -430,46 +396,15 @@ class DashboardController extends Controller
                 ? round((($leadsThisMonth - $leadsLastMonth) / $leadsLastMonth) * 100)
                 : ($leadsThisMonth > 0 ? 100 : 0);
 
-            // --- MY SALES PIPELINE (6 Follow-Up Outcome Statuses - Latest follow-up per customer only) ---
-            $latestFollowUpScopeIds = (clone $followUpQuery)
-                ->selectRaw('MAX(id) as latest_id')
-                ->groupBy(DB::raw('COALESCE(lead_id, id)'))
-                ->pluck('latest_id');
-
-            $pipelineFollowUpsScope = LeadFollowUp::whereIn('id', $latestFollowUpScopeIds);
-
-            $countInterested = (clone $pipelineFollowUpsScope)->where(function ($q) {
-                $q->where('status', 'like', '%Interested%')
-                  ->orWhere('status', 'like', '%Call Back%');
-            })->count();
-
-            $countQuotationReq = (clone $pipelineFollowUpsScope)->where(function ($q) {
-                $q->where('status', 'like', '%Delivered%')
-                  ->orWhere('status', 'like', '%Quotation%')
-                  ->orWhere('status', 'like', '%Quote%')
-                  ->orWhere('status', 'like', '%Sent%');
-            })->count();
-
-            $countNegotiation = (clone $pipelineFollowUpsScope)->where(function ($q) {
-                $q->where('status', 'like', '%Negotiation%')
-                  ->orWhere('status', 'like', '%Price%');
-            })->count();
-
-            $countNotReachable = (clone $pipelineFollowUpsScope)->where(function ($q) {
-                $q->where('status', 'like', '%Not Reachable%')
-                  ->orWhere('status', 'like', '%Busy%');
-            })->count();
-
-            $countLost = (clone $pipelineFollowUpsScope)->where(function ($q) {
-                $q->where('status', 'like', '%Lost%');
-            })->count();
-
-            $countDealWon = (clone $pipelineFollowUpsScope)->where(function ($q) {
-                $q->where('status', 'like', '%Deal%')
-                  ->orWhere('status', 'like', '%Booking%')
-                  ->orWhere('status', 'like', '%Won%')
-                  ->orWhere('status', 'like', '%Completed%');
-            })->count();
+            // --- MY SALES PIPELINE (6 Follow-Up Outcome Statuses - Latest follow-up per active customer only) ---
+            $pipelineCounts = $this->computeFollowUpPipeline($followUpQuery);
+            $countInterested = $pipelineCounts['interested'];
+            $countQuotationReq = $pipelineCounts['quotation_requested'];
+            $countDelivered = $pipelineCounts['delivered'];
+            $countNegotiation = $pipelineCounts['negotiation'];
+            $countNotReachable = $pipelineCounts['not_reachable'];
+            $countLost = $pipelineCounts['lost'];
+            $countDealWon = $pipelineCounts['deal_won'];
 
             // Total Follow-Up: match exact Leads filter (?status=Follow-up)
             $totalFollowUp = $this->countFollowUpLeads($leadQuery);
@@ -660,6 +595,7 @@ class DashboardController extends Controller
                     ],
                     'pipeline' => [
                         'interested' => $countInterested,
+                        'delivered' => $countDelivered,
                         'quotation_requested' => $countQuotationReq,
                         'negotiation' => $countNegotiation,
                         'not_reachable' => $countNotReachable,
@@ -1136,6 +1072,61 @@ class DashboardController extends Controller
             ->where('status_name', 'not like', '%Drop%')
             ->where('status_name', 'not like', '%Lost%')
             ->count();
+    }
+
+    /**
+     * Compute Follow-Up Outcome Pipeline counts (latest follow-up per active lead only).
+     */
+    private function computeFollowUpPipeline($followUpQuery): array
+    {
+        $latestIds = (clone $followUpQuery)
+            ->selectRaw('MAX(id) as latest_id')
+            ->groupBy(DB::raw('COALESCE(lead_id, id)'))
+            ->pluck('latest_id');
+
+        if ($latestIds->isEmpty()) {
+            return [
+                'interested' => 0,
+                'delivered' => 0,
+                'quotation_requested' => 0,
+                'negotiation' => 0,
+                'not_reachable' => 0,
+                'lost' => 0,
+                'deal_won' => 0,
+            ];
+        }
+
+        $base = LeadFollowUp::whereIn('id', $latestIds);
+
+        return [
+            'interested' => (clone $base)->where(function ($q) {
+                $q->where('status', 'like', '%Interested%')
+                  ->orWhere('status', 'like', '%Call Back%');
+            })->count(),
+            'delivered' => (clone $base)->where('status', 'like', '%Delivered%')->count(),
+            'quotation_requested' => (clone $base)->where(function ($q) {
+                $q->where('status', 'like', '%Quotation%')
+                  ->orWhere('status', 'like', '%Quote%');
+            })->count(),
+            'negotiation' => (clone $base)->where(function ($q) {
+                $q->where('status', 'like', '%Negotiation%')
+                  ->orWhere('status', 'like', '%Price%');
+            })->count(),
+            'not_reachable' => (clone $base)->where(function ($q) {
+                $q->where('status', 'like', '%Not Reachable%')
+                  ->orWhere('status', 'like', '%Busy%');
+            })->count(),
+            'lost' => (clone $base)->where(function ($q) {
+                $q->where('status', 'like', '%Lost%')
+                  ->orWhere('status', 'like', '%Drop%');
+            })->count(),
+            'deal_won' => (clone $base)->where(function ($q) {
+                $q->where('status', 'like', '%Deal%')
+                  ->orWhere('status', 'like', '%Booking%')
+                  ->orWhere('status', 'like', '%Won%')
+                  ->orWhere('status', 'like', '%Completed%');
+            })->count(),
+        ];
     }
 
     /**
