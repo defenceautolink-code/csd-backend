@@ -268,6 +268,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('conversion-funnel', [ReportController::class, 'conversionFunnel']);
         Route::get('lead-source-attribution', [ReportController::class, 'leadSourceAttribution']);
         Route::get('executive-leaderboard', [ReportController::class, 'executiveLeaderboard']);
+        Route::get('staff-performance', [ReportController::class, 'staffPerformance']);
+        Route::get('staff-performance/{userId}', [ReportController::class, 'staffPerformanceDetail']);
+        Route::get('overdue-followups', [ReportController::class, 'overdueFollowUps']);
         Route::get('export', [ReportController::class, 'exportReportData']);
     });
 

@@ -1094,11 +1094,28 @@ class DealController extends Controller
                     || abs($other - $prevOther) > 0.001
                     || abs($newDiscount - $prevTotalDisc) > 0.001;
 
-                if ($discountChanged && $hasDiscountInputs && !$isSuperAdminActor && strtolower((string) ($deal->discount_approval_status ?? 'none')) !== 'pending') {
-                    return response()->json([
-                        'status' => false,
-                        'message' => 'Discount can only be edited while discount approval is pending.',
-                    ], 422);
+                $curDiscStatus = strtolower((string) ($deal->discount_approval_status ?? 'none'));
+                $curDealStatus = strtolower((string) ($deal->deal_status ?? ''));
+
+                if ($discountChanged && $hasDiscountInputs && !$isSuperAdminActor) {
+                    if (in_array($curDealStatus, ['delivered', 'cancelled'], true)) {
+                        return response()->json([
+                            'status' => false,
+                            'message' => 'Discount cannot be requested after deal is delivered or cancelled.',
+                        ], 422);
+                    }
+                    if (!in_array($curDiscStatus, ['pending', 'none', 'rejected', ''], true)) {
+                        return response()->json([
+                            'status' => false,
+                            'message' => 'Discount is already approved and cannot be edited by non-admin.',
+                        ], 422);
+                    }
+                    if (max(0.0, $totalAmount - $newDiscount) < (float) ($deal->total_paid ?? 0)) {
+                        return response()->json([
+                            'status' => false,
+                            'message' => 'Net deal amount after discount cannot be less than total paid amount.',
+                        ], 422);
+                    }
                 }
 
                 $deal->cash_discount = $cash;
