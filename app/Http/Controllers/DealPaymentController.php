@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\UserRole;
 use App\Models\Deal;
 use App\Models\DealPayment;
+use App\Services\NotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -399,6 +401,32 @@ class DealPaymentController extends Controller
             $deal->refresh();
             $deal->load(['lead', 'quotation', 'brand', 'salesExecutive', 'payments']);
             $payment->load(['deal', 'lead', 'recordedBy', 'verifiedBy']);
+
+            $notifier = app(NotificationService::class);
+            $amountDisplay = '₹' . number_format((float) $payment->amount, 0);
+            if ($approvalStage === 'accountant_pending') {
+                $notifier->sendToRoles(
+                    [UserRole::ACCOUNTANT->value],
+                    'New Invoice Approval Request',
+                    "Invoice {$payment->invoice_no} ({$amountDisplay}) for Deal #{$deal->deal_number} awaits Accountant approval.",
+                    'invoice_requested',
+                    'deal_payment',
+                    (int) $payment->id,
+                    ['payment_id' => $payment->id, 'deal_id' => $deal->id],
+                    $user?->id ? (int) $user->id : null
+                );
+            } elseif ($approvalStage === 'admin_pending') {
+                $notifier->sendToRoles(
+                    [UserRole::SUPER_ADMIN->value],
+                    'New Invoice Approval Request',
+                    "Invoice {$payment->invoice_no} ({$amountDisplay}) for Deal #{$deal->deal_number} awaits Super Admin approval.",
+                    'invoice_requested',
+                    'deal_payment',
+                    (int) $payment->id,
+                    ['payment_id' => $payment->id, 'deal_id' => $deal->id],
+                    $user?->id ? (int) $user->id : null
+                );
+            }
 
             return response()->json([
                 'status' => true,
@@ -832,6 +860,34 @@ class DealPaymentController extends Controller
 
                 $payment->load(['deal', 'lead', 'recordedBy', 'verifiedBy']);
 
+                $notifier = app(NotificationService::class);
+                $dealLabel = $payment->deal?->deal_number ? "Deal #{$payment->deal->deal_number}" : "Invoice #{$payment->invoice_no}";
+                $amountDisplay = '₹' . number_format((float) $payment->amount, 0);
+                $requesterId = $payment->recorded_by ?? $payment->deal?->sales_executive_id ?? $payment->deal?->created_by;
+
+                $notifier->sendToRoles(
+                    [UserRole::SUPER_ADMIN->value],
+                    'Final Invoice Approval Needed',
+                    "{$dealLabel} payment ({$amountDisplay}) approved by Accountant. Awaiting your final approval.",
+                    'invoice_admin_pending',
+                    'deal_payment',
+                    (int) $payment->id,
+                    ['payment_id' => $payment->id, 'deal_id' => $payment->deal_id],
+                    $user?->id ? (int) $user->id : null
+                );
+
+                if ($requesterId && (int) $requesterId !== (int) ($user?->id ?? 0)) {
+                    $notifier->sendToUser(
+                        (int) $requesterId,
+                        'Invoice Approved by Accountant',
+                        "Your invoice/payment ({$amountDisplay}) for {$dealLabel} was approved by Accountant and forwarded to Super Admin.",
+                        'invoice_accountant_approved',
+                        'deal_payment',
+                        (int) $payment->id,
+                        ['payment_id' => $payment->id, 'deal_id' => $payment->deal_id]
+                    );
+                }
+
                 return response()->json([
                     'status' => true,
                     'message' => 'Approved by Accountant and forwarded to Super Admin for final approval.',
@@ -864,6 +920,21 @@ class DealPaymentController extends Controller
             }
 
             $payment->load(['deal', 'lead', 'recordedBy', 'verifiedBy']);
+
+            $requesterId = $payment->recorded_by ?? $payment->deal?->sales_executive_id ?? $payment->deal?->created_by;
+            if ($requesterId && (int) $requesterId !== (int) ($user?->id ?? 0)) {
+                $dealLabel = $payment->deal?->deal_number ? "Deal #{$payment->deal->deal_number}" : "Invoice #{$payment->invoice_no}";
+                $amountDisplay = '₹' . number_format((float) $payment->amount, 0);
+                app(NotificationService::class)->sendToUser(
+                    (int) $requesterId,
+                    'Invoice Approved — PDF Unlocked',
+                    "Your invoice/payment ({$amountDisplay}) for {$dealLabel} has been approved by Super Admin.",
+                    'invoice_approved',
+                    'deal_payment',
+                    (int) $payment->id,
+                    ['payment_id' => $payment->id, 'deal_id' => $payment->deal_id]
+                );
+            }
 
             return response()->json([
                 'status' => true,
@@ -928,6 +999,21 @@ class DealPaymentController extends Controller
             }
 
             $payment->load(['deal', 'lead', 'recordedBy', 'verifiedBy']);
+
+            $requesterId = $payment->recorded_by ?? $payment->deal?->sales_executive_id ?? $payment->deal?->created_by;
+            if ($requesterId && (int) $requesterId !== (int) ($user?->id ?? 0)) {
+                $dealLabel = $payment->deal?->deal_number ? "Deal #{$payment->deal->deal_number}" : "Invoice #{$payment->invoice_no}";
+                $amountDisplay = '₹' . number_format((float) $payment->amount, 0);
+                app(NotificationService::class)->sendToUser(
+                    (int) $requesterId,
+                    'Invoice / Payment Rejected',
+                    "Your invoice/payment ({$amountDisplay}) for {$dealLabel} was rejected by {$actorRoleLabel}." . ($reason ? " Reason: {$reason}" : ''),
+                    'invoice_rejected',
+                    'deal_payment',
+                    (int) $payment->id,
+                    ['payment_id' => $payment->id, 'deal_id' => $payment->deal_id]
+                );
+            }
 
             return response()->json([
                 'status' => true,

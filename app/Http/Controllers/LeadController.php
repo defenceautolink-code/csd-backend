@@ -18,6 +18,7 @@ use App\Models\Quotation;
 use App\Models\User;
 use App\Models\WishSetting;
 use App\Models\ActivityLog;
+use App\Services\NotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -506,6 +507,18 @@ class LeadController extends Controller
                 'latestAssignment.assignedToUser',
             ]);
 
+            if ($assignedToId && (int) $assignedToId !== (int) ($request->user('sanctum')?->id ?? 0)) {
+                app(NotificationService::class)->sendToUser(
+                    (int) $assignedToId,
+                    'New Inquiry Assigned',
+                    "Inquiry #{$lead->id} ({$lead->name}) has been assigned to you.",
+                    'lead_assigned',
+                    'lead',
+                    (int) $lead->id,
+                    ['lead_id' => $lead->id, 'customer_name' => $lead->name]
+                );
+            }
+
             return response()->json([
                 'status' => true,
                 'message' => 'Lead created successfully!',
@@ -770,6 +783,18 @@ class LeadController extends Controller
                 'latestAssignment.assignedByUser',
                 'latestAssignment.assignedToUser',
             ]);
+
+            if ($isReassigned && $assignedToId && (int) $assignedToId !== (int) ($request->user('sanctum')?->id ?? 0)) {
+                app(NotificationService::class)->sendToUser(
+                    (int) $assignedToId,
+                    'Inquiry Assigned to You',
+                    "Inquiry #{$lead->id} ({$lead->name}) has been assigned to you.",
+                    'lead_assigned',
+                    'lead',
+                    (int) $lead->id,
+                    ['lead_id' => $lead->id, 'customer_name' => $lead->name]
+                );
+            }
 
             return response()->json([
                 'status' => true,
@@ -1331,6 +1356,18 @@ class LeadController extends Controller
 
             if (!empty($historyData)) {
                 LeadAssignmentHistory::insert($historyData);
+            }
+
+            if ($assignedToId && $count > 0 && (int) $assignedToId !== (int) ($authUser?->id ?? 0)) {
+                app(NotificationService::class)->sendToUser(
+                    (int) $assignedToId,
+                    'Inquiries Assigned',
+                    "{$count} inquiry(s) have been assigned to you.",
+                    'lead_assigned',
+                    'lead',
+                    !empty($ids) ? (int) $ids[0] : null,
+                    ['count' => $count, 'lead_ids' => $ids]
+                );
             }
 
             return response()->json([

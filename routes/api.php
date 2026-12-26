@@ -9,6 +9,7 @@ use App\Http\Controllers\LeadAssignmentHistoryController;
 use App\Http\Controllers\LeadController;
 use App\Http\Controllers\LeadSourceController;
 use App\Http\Controllers\LeadStatusController;
+use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\TokenBillingController;
 use App\Http\Controllers\DealController;
@@ -327,5 +328,14 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/', [AppVersionController::class, 'update']);
         Route::put('/{id}', [AppVersionController::class, 'update']);
         Route::delete('/{id}', [AppVersionController::class, 'destroy']);
+    });
+
+    // App Push & In-App Notifications
+    Route::prefix('notifications')->group(function () {
+        Route::get('/', [NotificationController::class, 'index']);
+        Route::post('/device-token', [NotificationController::class, 'registerDeviceToken']);
+        Route::delete('/device-token', [NotificationController::class, 'removeDeviceToken']);
+        Route::post('/{id}/read', [NotificationController::class, 'markAsRead']);
+        Route::post('/read-all', [NotificationController::class, 'markAllAsRead']);
     });
 });

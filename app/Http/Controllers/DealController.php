@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\UserRole;
 use App\Models\ActivityLog;
 use App\Models\Deal;
 use App\Models\DealPayment;
@@ -12,6 +13,7 @@ use App\Models\Lead;
 use App\Models\LeadFollowUp;
 use App\Models\LeadStatus;
 use App\Models\Quotation;
+use App\Services\NotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -626,6 +628,42 @@ class DealController extends Controller
                         'approval_stage' => $routing['approval_stage'],
                     ]);
 
+                    $notifier = app(NotificationService::class);
+                    $discDisplay = '₹' . number_format((float) $discountAmount, 0);
+                    if ($isManagerStep && !empty($routing['sales_manager_id'])) {
+                        $notifier->sendToUser(
+                            (int) $routing['sales_manager_id'],
+                            'New Discount Approval Request',
+                            "Deal #{$deal->deal_number} ({$lead->name}) requests a {$discDisplay} discount. Awaiting your approval.",
+                            'discount_requested',
+                            'discount_approval',
+                            (int) $deal->id,
+                            ['deal_id' => $deal->id, 'lead_id' => $lead->id]
+                        );
+                    } elseif ($isManagerStep) {
+                        $notifier->sendToRoles(
+                            [UserRole::SALES_MANAGER->value],
+                            'New Discount Approval Request',
+                            "Deal #{$deal->deal_number} ({$lead->name}) requests a {$discDisplay} discount. Awaiting your approval.",
+                            'discount_requested',
+                            'discount_approval',
+                            (int) $deal->id,
+                            ['deal_id' => $deal->id, 'lead_id' => $lead->id],
+                            $user?->id ? (int) $user->id : null
+                        );
+                    } else {
+                        $notifier->sendToRoles(
+                            [UserRole::SUPER_ADMIN->value],
+                            'New Discount Approval Request',
+                            "Deal #{$deal->deal_number} ({$lead->name}) requests a {$discDisplay} discount. Awaiting Admin approval.",
+                            'discount_requested',
+                            'discount_approval',
+                            (int) $deal->id,
+                            ['deal_id' => $deal->id, 'lead_id' => $lead->id],
+                            $user?->id ? (int) $user->id : null
+                        );
+                    }
+
                     $discountPendingStatus = LeadStatus::firstOrCreate(
                         ['name' => 'Discount Pending'],
                         ['status' => 'Active']
@@ -771,6 +809,32 @@ class DealController extends Controller
                     ]);
 
                     $deal->refresh();
+
+                    $payNotifier = app(NotificationService::class);
+                    $payAmountDisplay = '₹' . number_format((float) $payment->amount, 0);
+                    if ($payApprovalStage === 'accountant_pending') {
+                        $payNotifier->sendToRoles(
+                            [UserRole::ACCOUNTANT->value],
+                            'New Invoice Approval Request',
+                            "Advance payment ({$payAmountDisplay}) for Deal #{$deal->deal_number} awaits Accountant approval.",
+                            'invoice_requested',
+                            'deal_payment',
+                            (int) $payment->id,
+                            ['payment_id' => $payment->id, 'deal_id' => $deal->id],
+                            $user?->id ? (int) $user->id : null
+                        );
+                    } elseif ($payApprovalStage === 'admin_pending') {
+                        $payNotifier->sendToRoles(
+                            [UserRole::SUPER_ADMIN->value],
+                            'New Invoice Approval Request',
+                            "Advance payment ({$payAmountDisplay}) for Deal #{$deal->deal_number} awaits Super Admin approval.",
+                            'invoice_requested',
+                            'deal_payment',
+                            (int) $payment->id,
+                            ['payment_id' => $payment->id, 'deal_id' => $deal->id],
+                            $user?->id ? (int) $user->id : null
+                        );
+                    }
                 }
 
                 $deal->load(['lead', 'quotation', 'brand', 'salesExecutive', 'payments', 'insurances']);
@@ -1056,6 +1120,42 @@ class DealController extends Controller
                     $priceRevisionMessage = $routing['approval_stage'] === 'manager_pending'
                         ? 'Deal updated. Price change request sent to Sales Manager for approval.'
                         : 'Deal updated. Price change request sent to Super Admin for approval.';
+
+                    $priceNotifier = app(NotificationService::class);
+                    $newPriceDisplay = '₹' . number_format($incomingTotalAmount, 0);
+                    if ($routing['approval_stage'] === 'manager_pending' && !empty($routing['sales_manager_id'])) {
+                        $priceNotifier->sendToUser(
+                            (int) $routing['sales_manager_id'],
+                            'New Price Revision Request',
+                            "Deal #{$deal->deal_number} requests a price update to {$newPriceDisplay}. Awaiting your approval.",
+                            'price_revision_requested',
+                            'price_revision',
+                            (int) $deal->id,
+                            ['deal_id' => $deal->id, 'lead_id' => $deal->lead_id]
+                        );
+                    } elseif ($routing['approval_stage'] === 'manager_pending') {
+                        $priceNotifier->sendToRoles(
+                            [UserRole::SALES_MANAGER->value],
+                            'New Price Revision Request',
+                            "Deal #{$deal->deal_number} requests a price update to {$newPriceDisplay}. Awaiting your approval.",
+                            'price_revision_requested',
+                            'price_revision',
+                            (int) $deal->id,
+                            ['deal_id' => $deal->id, 'lead_id' => $deal->lead_id],
+                            $user?->id ? (int) $user->id : null
+                        );
+                    } else {
+                        $priceNotifier->sendToRoles(
+                            [UserRole::SUPER_ADMIN->value],
+                            'New Price Revision Request',
+                            "Deal #{$deal->deal_number} requests a price update to {$newPriceDisplay}. Awaiting Admin approval.",
+                            'price_revision_requested',
+                            'price_revision',
+                            (int) $deal->id,
+                            ['deal_id' => $deal->id, 'lead_id' => $deal->lead_id],
+                            $user?->id ? (int) $user->id : null
+                        );
+                    }
                 }
             }
 
@@ -1171,6 +1271,42 @@ class DealController extends Controller
                                 'status' => 'pending',
                                 'approval_stage' => $routing['approval_stage'],
                             ]);
+
+                            $updNotifier = app(NotificationService::class);
+                            $updDiscDisplay = '₹' . number_format((float) $newDiscount, 0);
+                            if ($routing['approval_stage'] === 'manager_pending' && !empty($routing['sales_manager_id'])) {
+                                $updNotifier->sendToUser(
+                                    (int) $routing['sales_manager_id'],
+                                    'Discount Update Approval Request',
+                                    "Deal #{$deal->deal_number} updated discount to {$updDiscDisplay}. Awaiting your approval.",
+                                    'discount_requested',
+                                    'discount_approval',
+                                    (int) $deal->id,
+                                    ['deal_id' => $deal->id, 'lead_id' => $deal->lead_id]
+                                );
+                            } elseif ($routing['approval_stage'] === 'manager_pending') {
+                                $updNotifier->sendToRoles(
+                                    [UserRole::SALES_MANAGER->value],
+                                    'Discount Update Approval Request',
+                                    "Deal #{$deal->deal_number} updated discount to {$updDiscDisplay}. Awaiting your approval.",
+                                    'discount_requested',
+                                    'discount_approval',
+                                    (int) $deal->id,
+                                    ['deal_id' => $deal->id, 'lead_id' => $deal->lead_id],
+                                    $user?->id ? (int) $user->id : null
+                                );
+                            } else {
+                                $updNotifier->sendToRoles(
+                                    [UserRole::SUPER_ADMIN->value],
+                                    'Discount Update Approval Request',
+                                    "Deal #{$deal->deal_number} updated discount to {$updDiscDisplay}. Awaiting Admin approval.",
+                                    'discount_requested',
+                                    'discount_approval',
+                                    (int) $deal->id,
+                                    ['deal_id' => $deal->id, 'lead_id' => $deal->lead_id],
+                                    $user?->id ? (int) $user->id : null
+                                );
+                            }
 
                             if ($deal->lead_id && ($lead = Lead::find($deal->lead_id))) {
                                 $pendingStatus = LeadStatus::firstOrCreate(['name' => 'Discount Pending'], ['status' => 'Active']);
@@ -1735,6 +1871,32 @@ class DealController extends Controller
 
                 $deal->load(['lead', 'quotation', 'brand', 'salesExecutive', 'payments', 'latestDiscountApproval']);
 
+                $priceNotifier = app(NotificationService::class);
+                $mgrName = $user?->name ?: 'Sales Manager';
+                $priceNotifier->sendToRoles(
+                    [UserRole::SUPER_ADMIN->value],
+                    'Final Price Revision Approval Needed',
+                    "Deal #{$deal->deal_number} price revision approved by {$mgrName}. Awaiting your final approval.",
+                    'price_revision_admin_pending',
+                    'price_revision',
+                    (int) $deal->id,
+                    ['deal_id' => $deal->id, 'lead_id' => $deal->lead_id],
+                    $user?->id ? (int) $user->id : null
+                );
+
+                $requesterId = $deal->price_revision_requested_by ?? $deal->sales_executive_id ?? $deal->created_by;
+                if ($requesterId && (int) $requesterId !== (int) ($user?->id ?? 0)) {
+                    $priceNotifier->sendToUser(
+                        (int) $requesterId,
+                        'Price Revision Approved by Manager',
+                        "Your price revision request for Deal #{$deal->deal_number} was approved by {$mgrName} and forwarded to Super Admin.",
+                        'price_revision_manager_approved',
+                        'price_revision',
+                        (int) $deal->id,
+                        ['deal_id' => $deal->id, 'lead_id' => $deal->lead_id]
+                    );
+                }
+
                 return response()->json([
                     'status' => true,
                     'message' => 'Approved by Sales Manager and forwarded to Super Admin for final approval.',
@@ -1808,6 +1970,20 @@ class DealController extends Controller
 
             $deal->load(['lead', 'quotation', 'brand', 'salesExecutive', 'payments', 'latestDiscountApproval']);
 
+            $requesterId = $deal->price_revision_requested_by ?? $deal->sales_executive_id ?? $deal->created_by;
+            if ($requesterId && (int) $requesterId !== (int) ($user?->id ?? 0)) {
+                $adminName = $user?->name ?: 'Super Admin';
+                app(NotificationService::class)->sendToUser(
+                    (int) $requesterId,
+                    'Price Revision Approved',
+                    "Your price revision request for Deal #{$deal->deal_number} (₹" . number_format($newTotal, 0) . ") was approved by {$adminName}.",
+                    'price_revision_approved',
+                    'price_revision',
+                    (int) $deal->id,
+                    ['deal_id' => $deal->id, 'lead_id' => $deal->lead_id]
+                );
+            }
+
             return response()->json([
                 'status' => true,
                 'message' => 'Price revision approved and deal totals updated.',
@@ -1874,6 +2050,19 @@ class DealController extends Controller
             ]);
 
             $deal->load(['lead', 'quotation', 'brand', 'salesExecutive', 'payments', 'latestDiscountApproval']);
+
+            $requesterId = $deal->price_revision_requested_by ?? $deal->sales_executive_id ?? $deal->created_by;
+            if ($requesterId && (int) $requesterId !== (int) ($user?->id ?? 0)) {
+                app(NotificationService::class)->sendToUser(
+                    (int) $requesterId,
+                    'Price Revision Rejected',
+                    "Your price revision request for Deal #{$deal->deal_number} was rejected by {$actorName}." . ($reason ? " Reason: {$reason}" : ''),
+                    'price_revision_rejected',
+                    'price_revision',
+                    (int) $deal->id,
+                    ['deal_id' => $deal->id, 'lead_id' => $deal->lead_id]
+                );
+            }
 
             return response()->json([
                 'status' => true,

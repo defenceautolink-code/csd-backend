@@ -53,4 +53,8 @@ return [
         ],
     ],
 
+    'firebase' => [
+        'credentials' => env('FIREBASE_CREDENTIALS', 'storage/app/firebase/firebase-credentials.json'),
+    ],
+
 ];

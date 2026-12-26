@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\UserRole;
 use App\Models\Deal;
 use App\Models\DiscountApproval;
 use App\Models\Lead;
@@ -9,6 +10,7 @@ use App\Models\LeadFollowUp;
 use App\Models\LeadStatus;
 use App\Models\Quotation;
 use App\Models\User;
+use App\Services\NotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -368,6 +370,72 @@ class DiscountApprovalController extends Controller
             });
 
             $approval->refresh()->load(['lead', 'deal', 'requestedByUser', 'salesManager:id,name,role', 'managerActionByUser:id,name,role', 'actionByUser']);
+
+            $notifier = app(NotificationService::class);
+            $requesterId = $approval->requested_by ?? $approval->deal?->sales_executive_id ?? $lead->assigned_to;
+            $dealLabel = $approval->deal?->deal_number ? "Deal #{$approval->deal->deal_number}" : "Inquiry #{$lead->id}";
+            $discountDisplay = '₹' . number_format((float) $approval->discount_amount, 0);
+
+            if ($isManagerActor) {
+                if ($isApprove) {
+                    $notifier->sendToRoles(
+                        [UserRole::SUPER_ADMIN->value],
+                        'Final Discount Approval Needed',
+                        "{$dealLabel} discount ({$discountDisplay}) approved by Manager {$actorName}. Awaiting your final approval.",
+                        'discount_admin_pending',
+                        'discount_approval',
+                        (int) $approval->id,
+                        ['approval_id' => $approval->id, 'deal_id' => $approval->deal_id, 'lead_id' => $approval->lead_id],
+                        $userId ? (int) $userId : null
+                    );
+
+                    if ($requesterId && (int) $requesterId !== (int) $userId) {
+                        $notifier->sendToUser(
+                            (int) $requesterId,
+                            'Discount Approved by Manager',
+                            "Your discount request ({$discountDisplay}) for {$dealLabel} was approved by {$actorName} and forwarded to Super Admin.",
+                            'discount_manager_approved',
+                            'discount_approval',
+                            (int) $approval->id,
+                            ['approval_id' => $approval->id, 'deal_id' => $approval->deal_id, 'lead_id' => $approval->lead_id]
+                        );
+                    }
+                } elseif ($requesterId && (int) $requesterId !== (int) $userId) {
+                    $notifier->sendToUser(
+                        (int) $requesterId,
+                        'Discount Rejected',
+                        "Your discount request ({$discountDisplay}) for {$dealLabel} was rejected by {$actorName}." . ($remarks ? " Reason: {$remarks}" : ''),
+                        'discount_rejected',
+                        'discount_approval',
+                        (int) $approval->id,
+                        ['approval_id' => $approval->id, 'deal_id' => $approval->deal_id, 'lead_id' => $approval->lead_id]
+                    );
+                }
+            } else {
+                if ($requesterId && (int) $requesterId !== (int) $userId) {
+                    if ($isApprove) {
+                        $notifier->sendToUser(
+                            (int) $requesterId,
+                            'Discount Approved',
+                            "Your discount request ({$discountDisplay}) for {$dealLabel} has been approved by {$actorName}.",
+                            'discount_approved',
+                            'discount_approval',
+                            (int) $approval->id,
+                            ['approval_id' => $approval->id, 'deal_id' => $approval->deal_id, 'lead_id' => $approval->lead_id]
+                        );
+                    } else {
+                        $notifier->sendToUser(
+                            (int) $requesterId,
+                            'Discount Rejected',
+                            "Your discount request ({$discountDisplay}) for {$dealLabel} was rejected by {$actorName}." . ($remarks ? " Reason: {$remarks}" : ''),
+                            'discount_rejected',
+                            'discount_approval',
+                            (int) $approval->id,
+                            ['approval_id' => $approval->id, 'deal_id' => $approval->deal_id, 'lead_id' => $approval->lead_id]
+                        );
+                    }
+                }
+            }
 
             return response()->json([
                 'status' => true,
