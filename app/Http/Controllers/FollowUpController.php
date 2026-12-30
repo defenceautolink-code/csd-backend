@@ -183,19 +183,34 @@ class FollowUpController extends Controller
                     }
                 }
 
-                $overdueIds = $allLatestItems->filter(function ($item) use ($today) {
-                    return !empty($item->next_follow_up_date) && $item->next_follow_up_date < $today;
+                $isClosedStatus = function ($status) {
+                    $s = strtolower(trim((string) $status));
+                    return str_contains($s, 'won')
+                        || str_contains($s, 'lost')
+                        || str_contains($s, 'completed')
+                        || str_contains($s, 'closed')
+                        || str_contains($s, 'booking')
+                        || str_contains($s, 'delivered');
+                };
+
+                $overdueIds = $allLatestItems->filter(function ($item) use ($today, $isClosedStatus) {
+                    return !$isClosedStatus($item->status)
+                        && !empty($item->next_follow_up_date)
+                        && $item->next_follow_up_date < $today;
                 })->pluck('id')->all();
 
-                $dueTodayIds = $allLatestItems->filter(function ($item) use ($today) {
-                    return !empty($item->next_follow_up_date) && $item->next_follow_up_date === $today;
+                $dueTodayIds = $allLatestItems->filter(function ($item) use ($today, $isClosedStatus) {
+                    return !$isClosedStatus($item->status)
+                        && !empty($item->next_follow_up_date)
+                        && $item->next_follow_up_date === $today;
                 })->pluck('id')->all();
 
-                $upcomingIds = $allLatestItems->filter(function ($item) use ($today) {
+                $upcomingIds = $allLatestItems->filter(function ($item) use ($today, $isClosedStatus) {
                     $next7Days = Carbon::today()->addDays(7)->toDateString();
-                    return !empty($item->next_follow_up_date) &&
-                        $item->next_follow_up_date > $today &&
-                        $item->next_follow_up_date <= $next7Days;
+                    return !$isClosedStatus($item->status)
+                        && !empty($item->next_follow_up_date)
+                        && $item->next_follow_up_date > $today
+                        && $item->next_follow_up_date <= $next7Days;
                 })->pluck('id')->all();
 
                 $overdueCount = count($overdueIds);
@@ -780,7 +795,16 @@ class FollowUpController extends Controller
         try {
             $user = $request->user('sanctum') ?? auth('sanctum')->user() ?? auth()->user();
 
-            $query = LeadFollowUp::query();
+            $query = LeadFollowUp::query()
+                ->where(function ($q) {
+                    $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
+                })
+                ->where(function ($q) {
+                    $q->whereNull('lead_id')
+                      ->orWhereHas('lead', function ($lq) {
+                          $lq->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
+                      });
+                });
 
             // Role-based Access Control (Sales Executive: self; Sales Manager: team)
             $this->applyUserOrLeadScope($query, $user, 'user_id', 'lead', false);
@@ -798,9 +822,6 @@ class FollowUpController extends Controller
             $today = Carbon::today()->toDateString();
             $groupExpr = DB::raw('COALESCE(lead_id, id)');
             $latestFollowUpIds = (clone $query)
-                ->where(function ($q) {
-                    $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
-                })
                 ->selectRaw('MAX(id) as latest_id')
                 ->groupBy($groupExpr)
                 ->pluck('latest_id');
@@ -843,19 +864,34 @@ class FollowUpController extends Controller
                 }
             }
 
-            $overdueCount = $allLatestItems->filter(function ($item) use ($today) {
-                return !empty($item->next_follow_up_date) && $item->next_follow_up_date < $today;
+            $isClosedStatus = function ($status) {
+                $s = strtolower(trim((string) $status));
+                return str_contains($s, 'won')
+                    || str_contains($s, 'lost')
+                    || str_contains($s, 'completed')
+                    || str_contains($s, 'closed')
+                    || str_contains($s, 'booking')
+                    || str_contains($s, 'delivered');
+            };
+
+            $overdueCount = $allLatestItems->filter(function ($item) use ($today, $isClosedStatus) {
+                return !$isClosedStatus($item->status)
+                    && !empty($item->next_follow_up_date)
+                    && $item->next_follow_up_date < $today;
             })->count();
 
-            $dueTodayCount = $allLatestItems->filter(function ($item) use ($today) {
-                return !empty($item->next_follow_up_date) && $item->next_follow_up_date === $today;
+            $dueTodayCount = $allLatestItems->filter(function ($item) use ($today, $isClosedStatus) {
+                return !$isClosedStatus($item->status)
+                    && !empty($item->next_follow_up_date)
+                    && $item->next_follow_up_date === $today;
             })->count();
 
-            $upcomingCount = $allLatestItems->filter(function ($item) use ($today) {
+            $upcomingCount = $allLatestItems->filter(function ($item) use ($today, $isClosedStatus) {
                 $next7Days = Carbon::today()->addDays(7)->toDateString();
-                return !empty($item->next_follow_up_date) &&
-                    $item->next_follow_up_date > $today &&
-                    $item->next_follow_up_date <= $next7Days;
+                return !$isClosedStatus($item->status)
+                    && !empty($item->next_follow_up_date)
+                    && $item->next_follow_up_date > $today
+                    && $item->next_follow_up_date <= $next7Days;
             })->count();
 
             return response()->json([

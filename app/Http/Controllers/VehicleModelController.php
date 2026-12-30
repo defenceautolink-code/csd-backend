@@ -97,8 +97,19 @@ class VehicleModelController extends Controller
                 'status' => 'required|string|in:Active,Inactive,active,inactive',
             ]);
 
+            $trimmedName = trim($request->name);
+            $duplicate = VehicleModel::where('brand_id', $request->brand_id)
+                ->whereRaw('LOWER(TRIM(name)) = ?', [strtolower($trimmedName)])
+                ->exists();
+            if ($duplicate) {
+                return response()->json([
+                    'status' => false,
+                    'message' => "Model '{$trimmedName}' already exists for this brand.",
+                ], 422);
+            }
+
             $model = VehicleModel::create([
-                'name' => $request->name,
+                'name' => $trimmedName,
                 'brand_id' => $request->brand_id,
                 'vehicle_segment' => $request->vehicle_segment,
                 'status' => ucfirst(strtolower($request->status)),
@@ -177,8 +188,20 @@ class VehicleModelController extends Controller
                 'status' => 'required|string|in:Active,Inactive,active,inactive',
             ]);
 
+            $trimmedName = trim($request->name);
+            $duplicate = VehicleModel::where('id', '!=', $model->id)
+                ->where('brand_id', $request->brand_id)
+                ->whereRaw('LOWER(TRIM(name)) = ?', [strtolower($trimmedName)])
+                ->exists();
+            if ($duplicate) {
+                return response()->json([
+                    'status' => false,
+                    'message' => "Model '{$trimmedName}' already exists for this brand.",
+                ], 422);
+            }
+
             $model->update([
-                'name' => $request->name,
+                'name' => $trimmedName,
                 'brand_id' => $request->brand_id,
                 'vehicle_segment' => $request->vehicle_segment,
                 'status' => ucfirst(strtolower($request->status)),

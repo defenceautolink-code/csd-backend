@@ -101,8 +101,17 @@
     $logoFile = public_path('image/logo.png');
     $hasLogo = file_exists($logoFile);
 
-    $executiveName = $quotation->creator->name ?? 'Admin User';
-    $executivePhone = $quotation->creator->phone ?? '98000 11111';
+    $creator = $quotation->creator;
+    $rawRole = strtolower(trim((string) ($creator->role ?? '')));
+    $senderRoleLabel = match ($rawRole) {
+        'super admin', 'admin' => 'Admin',
+        'sales manager' => 'Sales Manager',
+        'sales executive' => 'Sales Executive',
+        'backoffice', 'back office' => 'Back Office',
+        default => ($creator?->role ?: 'Executive'),
+    };
+    $executiveName = $creator->name ?? 'Admin User';
+    $executivePhone = $creator->phone ?? '';
 @endphp
 <!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
@@ -627,7 +636,7 @@
                     Instagram : <a href="https://instagram.com/defenceautolink" target="_blank" rel="noopener noreferrer" style="color: #dc2626; text-decoration: none;">defenceautolink</a>
                 </div>
                 <div style="font-size: 10px; color: #64748b; margin-top: 8px; border-top: 1px solid #e2e8f0; padding-top: 8px;">
-                    Executive: {{ $executiveName }} (+91 {{ $executivePhone }}) &bull; E-mail: defenceautolink@gmail.com
+                    {{ $senderRoleLabel }}: {{ $executiveName }}@if(!empty($executivePhone)) (+91 {{ preg_replace('/^\+?91\s*/', '', (string) $executivePhone) }})@endif &bull; E-mail: defenceautolink@gmail.com
                 </div>
             </div>
         </div>

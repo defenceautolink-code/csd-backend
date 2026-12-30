@@ -122,8 +122,17 @@
         $wordmarkDataUri = 'data:image/png;base64,' . base64_encode(file_get_contents($wordmarkFile));
     }
 
-    $executiveName = $quotation->creator->name ?? 'Admin User';
-    $executivePhone = $quotation->creator->phone ?? '98000 11111';
+    $creator = $quotation->creator;
+    $rawRole = strtolower(trim((string) ($creator->role ?? '')));
+    $senderRoleLabel = match ($rawRole) {
+        'super admin', 'admin' => 'Admin',
+        'sales manager' => 'Sales Manager',
+        'sales executive' => 'Sales Executive',
+        'backoffice', 'back office' => 'Back Office',
+        default => ($creator?->role ?: 'Executive'),
+    };
+    $executiveName = $creator->name ?? 'Admin User';
+    $executivePhone = $creator->phone ?? '';
 @endphp
 <!DOCTYPE html>
 <html lang="en">
@@ -472,8 +481,10 @@
     <table class="footer-table">
         <tr>
             <td class="footer-left">
-                <strong>Executive:</strong> <span class="exec-highlight">{{ $executiveName }}</span><br>
-                <span>Contact: +91 {{ $executivePhone }}</span>
+                <strong>{{ $senderRoleLabel }}:</strong> <span class="exec-highlight">{{ $executiveName }}</span><br>
+                @if(!empty($executivePhone))
+                <span>Contact: +91 {{ preg_replace('/^\+?91\s*/', '', (string) $executivePhone) }}</span>
+                @endif
             </td>
             <td class="footer-right">
                 <div class="sig-title">For DEFENCE AUTOLINK</div>

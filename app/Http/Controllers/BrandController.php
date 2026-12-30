@@ -94,6 +94,15 @@ class BrandController extends Controller
                 'status' => 'required|string|in:Active,Inactive,active,inactive',
             ]);
 
+            $trimmedName = trim($request->name);
+            $duplicate = Brand::whereRaw('LOWER(TRIM(name)) = ?', [strtolower($trimmedName)])->exists();
+            if ($duplicate) {
+                return response()->json([
+                    'status' => false,
+                    'message' => "Brand '{$trimmedName}' already exists.",
+                ], 422);
+            }
+
             // Process vehicle_type (can be array or JSON string from FormData)
             $vehicleType = $request->vehicle_type;
             if (is_string($vehicleType)) {
@@ -116,7 +125,7 @@ class BrandController extends Controller
             }
 
             $brand = Brand::create([
-                'name' => $request->name,
+                'name' => $trimmedName,
                 'vehicle_type' => $vehicleType,
                 'logo' => $logoPath,
                 'status' => ucfirst(strtolower($request->status)),
@@ -191,6 +200,19 @@ class BrandController extends Controller
                 'status' => 'sometimes|required|string|in:Active,Inactive,active,inactive',
             ]);
 
+            if ($request->filled('name')) {
+                $trimmedName = trim($request->name);
+                $duplicate = Brand::where('id', '!=', $brand->id)
+                    ->whereRaw('LOWER(TRIM(name)) = ?', [strtolower($trimmedName)])
+                    ->exists();
+                if ($duplicate) {
+                    return response()->json([
+                        'status' => false,
+                        'message' => "Brand '{$trimmedName}' already exists.",
+                    ], 422);
+                }
+            }
+
             // Process vehicle_type
             $vehicleType = $request->vehicle_type;
             if (is_string($vehicleType)) {
@@ -217,7 +239,7 @@ class BrandController extends Controller
             }
 
             $brand->update([
-                'name' => $request->filled('name') ? $request->name : $brand->name,
+                'name' => $request->filled('name') ? trim($request->name) : $brand->name,
                 'vehicle_type' => $vehicleType,
                 'logo' => $logoPath,
                 'status' => $request->filled('status') ? ucfirst(strtolower($request->status)) : $brand->status,

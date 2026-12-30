@@ -124,8 +124,19 @@ class VehicleVariantController extends Controller
                 'status' => 'required|string|in:Active,Inactive,active,inactive',
             ]);
 
+            $trimmedName = trim($request->name);
+            $duplicate = VehicleVariant::where('model_id', $request->model_id)
+                ->whereRaw('LOWER(TRIM(name)) = ?', [strtolower($trimmedName)])
+                ->exists();
+            if ($duplicate) {
+                return response()->json([
+                    'status' => false,
+                    'message' => "Variant '{$trimmedName}' already exists for this model.",
+                ], 422);
+            }
+
             $variant = VehicleVariant::create([
-                'name' => $request->name,
+                'name' => $trimmedName,
                 'brand_id' => $request->brand_id,
                 'model_id' => $request->model_id,
                 'price' => $request->price,
@@ -220,6 +231,18 @@ class VehicleVariantController extends Controller
                 'status' => 'required|string|in:Active,Inactive,active,inactive',
             ]);
 
+            $trimmedName = trim($request->name);
+            $duplicate = VehicleVariant::where('id', '!=', $variant->id)
+                ->where('model_id', $request->model_id)
+                ->whereRaw('LOWER(TRIM(name)) = ?', [strtolower($trimmedName)])
+                ->exists();
+            if ($duplicate) {
+                return response()->json([
+                    'status' => false,
+                    'message' => "Variant '{$trimmedName}' already exists for this model.",
+                ], 422);
+            }
+
             $oldPrice = (float) ($variant->price > 0 ? $variant->price : $variant->ex_showroom_price);
             $newPrice = (float) $request->price;
 
@@ -237,7 +260,7 @@ class VehicleVariantController extends Controller
             ];
 
             $updateData = [
-                'name' => $request->name,
+                'name' => $trimmedName,
                 'brand_id' => $request->brand_id,
                 'model_id' => $request->model_id,
                 'price' => $newPrice,

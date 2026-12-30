@@ -315,6 +315,13 @@ class LeadController extends Controller
             $phoneDigits = preg_replace('/\D+/', '', $rawPhone);
             $last10Phone = strlen($phoneDigits) > 10 ? substr($phoneDigits, -10) : $phoneDigits;
 
+            if (!preg_match('/^[6-9]\d{9}$/', $last10Phone)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Please enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.',
+                ], 422);
+            }
+
             if ($last10Phone !== '') {
                 $trashedByPhone = Lead::withTrashed()
                     ->where(function ($q) {
@@ -657,6 +664,13 @@ class LeadController extends Controller
             $rawPhone = (string) $request->phone;
             $phoneDigits = preg_replace('/\D+/', '', $rawPhone);
             $last10Phone = strlen($phoneDigits) > 10 ? substr($phoneDigits, -10) : $phoneDigits;
+
+            if (!preg_match('/^[6-9]\d{9}$/', $last10Phone)) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Please enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.',
+                ], 422);
+            }
 
             if ($last10Phone !== '') {
                 $trashedByPhone = Lead::withTrashed()

@@ -451,7 +451,8 @@ class QuotationController extends Controller
             $quotation = Quotation::with([
                 'items',
                 'lead:id,name,phone,email,model_variant,brand_name,vehicle_segment,city,state,assigned_to,assigned_user_name',
-                'creator:id,name,email,role',
+                'lead.assignedUser:id,name,email,role,phone',
+                'creator:id,name,email,role,phone',
             ])->find($id);
 
             if (!$quotation) {
