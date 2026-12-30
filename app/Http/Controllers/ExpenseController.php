@@ -122,6 +122,9 @@ class ExpenseController extends Controller
 
             $attachmentPath = null;
             if ($request->hasFile('attachment')) {
+                $request->validate([
+                    'attachment' => 'file|mimes:pdf,jpg,jpeg,png,webp,gif|max:10240',
+                ]);
                 $file = $request->file('attachment');
                 $filename = 'expense_' . time() . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
                 $attachmentPath = $file->storeAs('expenses', $filename, 'public');
@@ -242,6 +245,9 @@ class ExpenseController extends Controller
             ]);
 
             if ($request->hasFile('attachment')) {
+                $request->validate([
+                    'attachment' => 'file|mimes:pdf,jpg,jpeg,png,webp,gif|max:10240',
+                ]);
                 $file = $request->file('attachment');
                 $filename = 'expense_' . time() . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
                 $validated['attachment'] = $file->storeAs('expenses', $filename, 'public');
@@ -387,5 +393,30 @@ class ExpenseController extends Controller
                 'message' => $e->getMessage() ?: 'An error occurred while fetching expense statistics.',
             ], 500);
         }
+    }
+
+    /**
+     * Stream/view an expense attachment file inline (PDF or Image).
+     */
+    public function attachment($id)
+    {
+        $expense = Expense::find($id);
+        if (!$expense || !$expense->attachment) {
+            abort(404, 'Attachment not found');
+        }
+
+        $path = ltrim((string) $expense->attachment, '/');
+        if (str_starts_with($path, 'storage/')) {
+            $path = substr($path, strlen('storage/'));
+        }
+
+        if (!Storage::disk('public')->exists($path)) {
+            abort(404, 'Attachment file not found');
+        }
+
+        $fullPath = Storage::disk('public')->path($path);
+        return response()->file($fullPath, [
+            'Content-Disposition' => 'inline; filename="' . basename($fullPath) . '"',
+        ]);
     }
 }

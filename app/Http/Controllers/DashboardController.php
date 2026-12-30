@@ -299,6 +299,7 @@ class DashboardController extends Controller
                         'delivered' => $pipelineDelivered,
                     ],
                     'upcoming_deliveries' => $upcomingDeliveries,
+                    'upcoming_follow_ups' => $this->computeUpcomingFollowUps($followUpBase),
                     'recent_activities' => $recentActivities,
                 ],
             ]);
@@ -440,24 +441,25 @@ class DashboardController extends Controller
                 $q->where('status_name', 'like', '%Drop%');
             })->count();
 
-            // --- TODAY'S FOLLOW-UPS ---
+            // --- TODAY'S FOLLOW-UPS (Latest follow-up per lead only) ---
             $today = Carbon::today()->toDateString();
-            $todayFollowUpsRaw = (clone $followUpQuery)
-                ->with(['lead' => function ($lq) {
-                    $lq->withTrashed();
-                }])
-                ->where(function ($q) use ($today) {
-                    $q->whereDate('next_follow_up_date', $today)
-                      ->orWhere(function ($sq) use ($today) {
-                          $sq->whereNull('next_follow_up_date')
-                             ->whereDate('follow_up_date', $today);
-                      });
-                })
-                ->orderBy('next_follow_up_time', 'asc')
-                ->orderBy('follow_up_time', 'asc')
-                ->latest('id')
-                ->limit(10)
-                ->get();
+            $latestFollowUpIds = (clone $followUpQuery)
+                ->selectRaw('MAX(id) as latest_id')
+                ->groupBy(DB::raw('COALESCE(lead_id, id)'))
+                ->pluck('latest_id');
+
+            $todayFollowUpsRaw = $latestFollowUpIds->isEmpty()
+                ? collect()
+                : LeadFollowUp::with(['lead' => function ($lq) {
+                        $lq->withTrashed();
+                    }])
+                    ->whereIn('id', $latestFollowUpIds)
+                    ->whereDate('next_follow_up_date', $today)
+                    ->orderBy('next_follow_up_time', 'asc')
+                    ->orderBy('follow_up_time', 'asc')
+                    ->latest('id')
+                    ->limit(10)
+                    ->get();
 
             $todayFollowups = $todayFollowUpsRaw->map(function ($fu) {
                 $lead = $fu->lead;
@@ -603,6 +605,7 @@ class DashboardController extends Controller
                         'deal_won' => $countDealWon,
                     ],
                     'today_followups' => $todayFollowups,
+                    'upcoming_follow_ups' => $this->computeUpcomingFollowUps($followUpQuery),
                     'recent_quotations' => $recentQuotations,
                     'recent_followups' => $recentFollowups,
                     'recent_bookings' => $recentBookings,
@@ -765,26 +768,27 @@ class DashboardController extends Controller
                     ];
                 });
 
-            // 4. Today's Follow-ups
+            // 4. Today's Follow-ups (Latest follow-up per lead only)
             $today = Carbon::today()->toDateString();
-            $todayFollowups = LeadFollowUp::with(['lead' => function ($lq) {
-                    $lq->withTrashed();
-                }])
-                ->where(function ($q) {
+            $latestRecFollowUpIds = LeadFollowUp::where(function ($q) {
                     $q->whereNull('record_status')->orWhere('record_status', '!=', 'deleted');
                 })
-                ->where(function ($q) use ($today) {
-                    $q->whereDate('next_follow_up_date', $today)
-                      ->orWhere(function ($sq) use ($today) {
-                          $sq->whereNull('next_follow_up_date')
-                             ->whereDate('follow_up_date', $today);
-                      });
-                })
-                ->orderBy('next_follow_up_time', 'asc')
-                ->orderBy('follow_up_time', 'asc')
-                ->latest('id')
-                ->limit(10)
-                ->get()
+                ->selectRaw('MAX(id) as latest_id')
+                ->groupBy(DB::raw('COALESCE(lead_id, id)'))
+                ->pluck('latest_id');
+
+            $todayFollowups = ($latestRecFollowUpIds->isEmpty()
+                ? collect()
+                : LeadFollowUp::with(['lead' => function ($lq) {
+                        $lq->withTrashed();
+                    }])
+                    ->whereIn('id', $latestRecFollowUpIds)
+                    ->whereDate('next_follow_up_date', $today)
+                    ->orderBy('next_follow_up_time', 'asc')
+                    ->orderBy('follow_up_time', 'asc')
+                    ->latest('id')
+                    ->limit(10)
+                    ->get())
                 ->map(function ($fu) {
                     $lead = $fu->lead;
                     $status = $fu->status ?: 'Pending';
@@ -1164,6 +1168,81 @@ class DashboardController extends Controller
                   ->orWhere('status_name', '');
             })
             ->count();
+    }
+
+    /**
+     * Get Upcoming Follow-Ups (Next 7 Days) from the latest follow-up per active lead.
+     */
+    private function computeUpcomingFollowUps($followUpQuery): array
+    {
+        $latestIds = (clone $followUpQuery)
+            ->selectRaw('MAX(id) as latest_id')
+            ->groupBy(DB::raw('COALESCE(lead_id, id)'))
+            ->pluck('latest_id');
+
+        if ($latestIds->isEmpty()) {
+            return [];
+        }
+
+        $today = Carbon::today()->toDateString();
+        $next7Days = Carbon::today()->addDays(7)->toDateString();
+
+        return LeadFollowUp::with([
+                'lead.assignedUser',
+                'user',
+            ])
+            ->whereIn('id', $latestIds)
+            ->whereDate('next_follow_up_date', '>', $today)
+            ->whereDate('next_follow_up_date', '<=', $next7Days)
+            ->where(function ($q) {
+                $q->whereNull('status')
+                  ->orWhere('status', '')
+                  ->orWhere(function ($sq) {
+                      $sq->where('status', 'not like', '%Won%')
+                         ->where('status', 'not like', '%Booking%')
+                         ->where('status', 'not like', '%Deal%')
+                         ->where('status', 'not like', '%Lost%')
+                         ->where('status', 'not like', '%Drop%')
+                         ->where('status', 'not like', '%Delivered%')
+                         ->where('status', 'not like', '%Completed%');
+                  });
+            })
+            ->whereHas('lead', function ($lq) {
+                $lq->where(function ($sq) {
+                    $sq->whereNull('status_name')
+                       ->orWhere('status_name', '')
+                       ->orWhere(function ($ssq) {
+                           $ssq->where('status_name', 'not like', '%Won%')
+                               ->where('status_name', 'not like', '%Booking%')
+                               ->where('status_name', 'not like', '%Deal%')
+                               ->where('status_name', 'not like', '%Lost%')
+                               ->where('status_name', 'not like', '%Drop%')
+                               ->where('status_name', 'not like', '%Delivered%');
+                       });
+                });
+            })
+            ->orderBy('next_follow_up_date', 'asc')
+            ->orderBy('next_follow_up_time', 'asc')
+            ->get()
+            ->map(function ($fu) {
+                $lead = $fu->lead;
+                return [
+                    'id' => $fu->id,
+                    'lead_id' => $fu->lead_id,
+                    'customer_name' => $lead ? $lead->name : 'Customer',
+                    'phone' => $lead ? ($lead->phone ?: '') : '',
+                    'vehicle' => $lead ? ($lead->model_variant ?: $lead->model_name ?: $lead->brand_name ?: 'Vehicle') : 'Vehicle',
+                    'next_follow_up_date' => $fu->next_follow_up_date
+                        ? Carbon::parse($fu->next_follow_up_date)->toDateString()
+                        : null,
+                    'rep' => $lead?->assignedUser?->name
+                        ?? $lead?->assigned_user_name
+                        ?? $fu->user?->name
+                        ?? 'Sales Representative',
+                ];
+            })
+            ->values()
+            ->all();
     }
 
     /**

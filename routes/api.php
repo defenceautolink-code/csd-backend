@@ -50,6 +50,9 @@ Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
 // Public Mobile App Force Update Version Check (No Auth)
 Route::get('/app-version', [AppVersionController::class, 'publicLatest']);
 
+// Expense attachment preview/download (opens directly in browser tab)
+Route::get('/expenses/{id}/attachment', [ExpenseController::class, 'attachment']);
+
 /*
 |--------------------------------------------------------------------------
 | PUBLIC VISITOR APIS (Website, Blogs, Useful Links, Contact Us)
