@@ -664,17 +664,35 @@ class DealController extends Controller
                         );
                     }
 
-                    $discountPendingStatus = LeadStatus::firstOrCreate(
-                        ['name' => 'Discount Pending'],
+                    $bookingDoneStatus = LeadStatus::firstOrCreate(
+                        ['name' => 'Booking Done'],
                         ['status' => 'Active']
                     );
 
-                    $lead->status_name = 'Discount Pending';
-                    $lead->status_id = $discountPendingStatus->id;
+                    $lead->status_name = 'Booking Done';
+                    $lead->status_id = $bookingDoneStatus->id;
                     $lead->discount_approval_status = 'pending';
                     $lead->requested_discount = $discountAmount;
                     $lead->approved_discount = 0.00;
                     $lead->save();
+
+                    LeadFollowUp::create([
+                        'lead_id' => $lead->id,
+                        'user_id' => $user?->id ?? $lead->assigned_to ?? \App\Models\User::first()?->id ?? 1,
+                        'user_name' => $user?->name ?? 'System',
+                        'follow_up_date' => now()->format('Y-m-d'),
+                        'follow_up_time' => now()->format('H:i:s'),
+                        'type' => 'Deal Converted',
+                        'notes' => "Lead converted into Deal #{$deal->deal_number} (Discount approval pending). Total Deal Value: " . number_format($netAmount, 2),
+                        'next_follow_up_date' => null,
+                        'status' => 'Booking Done',
+                    ]);
+
+                    if (!empty($quotationId)) {
+                        Quotation::where('id', $quotationId)->update([
+                            'status' => 'accepted',
+                        ]);
+                    }
                 } else {
                     // No discount OR direct Super Admin conversion with discount -> immediate Booking Done (auto-approved)
                     $bookingDoneStatus = \App\Models\LeadStatus::firstOrCreate(

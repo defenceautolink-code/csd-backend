@@ -146,7 +146,9 @@ class FollowUpController extends Controller
                     $latestItemsQuery->withTrashed();
                 }
                 $allLatestItems = $allGroupedLatest->isNotEmpty()
-                    ? $latestItemsQuery->whereIn('id', $allGroupedLatest)->get(['id', 'next_follow_up_date', 'status', 'notes'])
+                    ? $latestItemsQuery->with(['lead' => function ($lq) {
+                        $lq->withTrashed()->select('id', 'status_name');
+                    }])->whereIn('id', $allGroupedLatest)->get(['id', 'lead_id', 'next_follow_up_date', 'status', 'notes'])
                     : collect();
 
                 $totalCount = $allLatestItems->count();
@@ -183,31 +185,34 @@ class FollowUpController extends Controller
                     }
                 }
 
-                $isClosedStatus = function ($status) {
-                    $s = strtolower(trim((string) $status));
-                    return str_contains($s, 'won')
-                        || str_contains($s, 'lost')
-                        || str_contains($s, 'completed')
-                        || str_contains($s, 'closed')
-                        || str_contains($s, 'booking')
-                        || str_contains($s, 'delivered');
+                $isClosedStatus = function ($status, $leadStatus = null) {
+                    $check = function ($val) {
+                        $s = strtolower(trim((string) $val));
+                        return str_contains($s, 'won')
+                            || str_contains($s, 'lost')
+                            || str_contains($s, 'completed')
+                            || str_contains($s, 'closed')
+                            || str_contains($s, 'booking')
+                            || str_contains($s, 'delivered');
+                    };
+                    return $check($status) || $check($leadStatus);
                 };
 
                 $overdueIds = $allLatestItems->filter(function ($item) use ($today, $isClosedStatus) {
-                    return !$isClosedStatus($item->status)
+                    return !$isClosedStatus($item->status, $item->lead?->status_name)
                         && !empty($item->next_follow_up_date)
                         && $item->next_follow_up_date < $today;
                 })->pluck('id')->all();
 
                 $dueTodayIds = $allLatestItems->filter(function ($item) use ($today, $isClosedStatus) {
-                    return !$isClosedStatus($item->status)
+                    return !$isClosedStatus($item->status, $item->lead?->status_name)
                         && !empty($item->next_follow_up_date)
                         && $item->next_follow_up_date === $today;
                 })->pluck('id')->all();
 
                 $upcomingIds = $allLatestItems->filter(function ($item) use ($today, $isClosedStatus) {
                     $next7Days = Carbon::today()->addDays(7)->toDateString();
-                    return !$isClosedStatus($item->status)
+                    return !$isClosedStatus($item->status, $item->lead?->status_name)
                         && !empty($item->next_follow_up_date)
                         && $item->next_follow_up_date > $today
                         && $item->next_follow_up_date <= $next7Days;
@@ -827,7 +832,7 @@ class FollowUpController extends Controller
                 ->pluck('latest_id');
 
             $allLatestItems = $latestFollowUpIds->isNotEmpty()
-                ? LeadFollowUp::whereIn('id', $latestFollowUpIds)->get(['id', 'status', 'notes', 'next_follow_up_date'])
+                ? LeadFollowUp::with('lead:id,status_name')->whereIn('id', $latestFollowUpIds)->get(['id', 'lead_id', 'status', 'notes', 'next_follow_up_date'])
                 : collect();
 
             $totalCount = $allLatestItems->count();
@@ -864,31 +869,34 @@ class FollowUpController extends Controller
                 }
             }
 
-            $isClosedStatus = function ($status) {
-                $s = strtolower(trim((string) $status));
-                return str_contains($s, 'won')
-                    || str_contains($s, 'lost')
-                    || str_contains($s, 'completed')
-                    || str_contains($s, 'closed')
-                    || str_contains($s, 'booking')
-                    || str_contains($s, 'delivered');
+            $isClosedStatus = function ($status, $leadStatus = null) {
+                $check = function ($val) {
+                    $s = strtolower(trim((string) $val));
+                    return str_contains($s, 'won')
+                        || str_contains($s, 'lost')
+                        || str_contains($s, 'completed')
+                        || str_contains($s, 'closed')
+                        || str_contains($s, 'booking')
+                        || str_contains($s, 'delivered');
+                };
+                return $check($status) || $check($leadStatus);
             };
 
             $overdueCount = $allLatestItems->filter(function ($item) use ($today, $isClosedStatus) {
-                return !$isClosedStatus($item->status)
+                return !$isClosedStatus($item->status, $item->lead?->status_name)
                     && !empty($item->next_follow_up_date)
                     && $item->next_follow_up_date < $today;
             })->count();
 
             $dueTodayCount = $allLatestItems->filter(function ($item) use ($today, $isClosedStatus) {
-                return !$isClosedStatus($item->status)
+                return !$isClosedStatus($item->status, $item->lead?->status_name)
                     && !empty($item->next_follow_up_date)
                     && $item->next_follow_up_date === $today;
             })->count();
 
             $upcomingCount = $allLatestItems->filter(function ($item) use ($today, $isClosedStatus) {
                 $next7Days = Carbon::today()->addDays(7)->toDateString();
-                return !$isClosedStatus($item->status)
+                return !$isClosedStatus($item->status, $item->lead?->status_name)
                     && !empty($item->next_follow_up_date)
                     && $item->next_follow_up_date > $today
                     && $item->next_follow_up_date <= $next7Days;

@@ -400,6 +400,15 @@ class QuotationController extends Controller
                         ->where('notes', 'like', "%#{$quotationNumber}%")
                         ->exists();
 
+                    $currentLeadStatus = strtolower(trim((string) ($lead->status_name ?? '')));
+                    $isAlreadyConvertedOrClosed = str_contains($currentLeadStatus, 'booking')
+                        || str_contains($currentLeadStatus, 'deal')
+                        || str_contains($currentLeadStatus, 'won')
+                        || str_contains($currentLeadStatus, 'delivered')
+                        || str_contains($currentLeadStatus, 'lost')
+                        || str_contains($currentLeadStatus, 'closed')
+                        || str_contains($currentLeadStatus, 'completed');
+
                     if (!$alreadyLogged) {
                         LeadFollowUp::create([
                             'lead_id' => $lead->id,
@@ -408,15 +417,17 @@ class QuotationController extends Controller
                             'follow_up_time' => now()->format('h:i A'),
                             'type' => 'Quotation Sent',
                             'notes' => "Official Quotation #{$quotationNumber} generated for {$validated['subject']} (Grand Total: ₹" . number_format($grandTotal, 2) . ").",
-                            'status' => 'Quotation Sent',
+                            'status' => $isAlreadyConvertedOrClosed ? $lead->status_name : 'Quotation Sent',
                         ]);
                     }
 
-                    $quotationSentStatus = LeadStatus::where('name', 'Quotation Sent')->first();
-                    $lead->update([
-                        'status_name' => 'Quotation Sent',
-                        'status_id' => $quotationSentStatus ? $quotationSentStatus->id : $lead->status_id,
-                    ]);
+                    if (!$isAlreadyConvertedOrClosed) {
+                        $quotationSentStatus = LeadStatus::where('name', 'Quotation Sent')->first();
+                        $lead->update([
+                            'status_name' => 'Quotation Sent',
+                            'status_id' => $quotationSentStatus ? $quotationSentStatus->id : $lead->status_id,
+                        ]);
+                    }
                 }
             }
 

@@ -84,9 +84,12 @@ class DiscountApprovalController extends Controller
             }
 
             if ($request->filled('search')) {
-                $search = $request->search;
+                $search = trim($request->search);
                 $query->where(function ($q) use ($search) {
                     $q->where('reason', 'like', "%{$search}%")
+                      ->orWhereHas('deal', function ($dq) use ($search) {
+                          $dq->where('deal_number', 'like', "%{$search}%");
+                      })
                       ->orWhereHas('lead', function ($lq) use ($search) {
                           $lq->where('name', 'like', "%{$search}%")
                              ->orWhere('phone', 'like', "%{$search}%")
@@ -96,6 +99,27 @@ class DiscountApprovalController extends Controller
                           $uq->where('name', 'like', "%{$search}%");
                       });
                 });
+            }
+
+            $perPageParam = $request->get('per_page');
+            if ($perPageParam !== 'all' && ($request->filled('per_page') || $request->filled('page'))) {
+                $perPage = (int) ($perPageParam ?? 15);
+                $perPage = $perPage > 0 ? $perPage : 15;
+                $paginated = $query->paginate($perPage);
+                $formattedItems = collect($paginated->items())->map(fn ($approval) => $this->formatApprovalItem($approval));
+
+                return response()->json([
+                    'status' => true,
+                    'data' => $formattedItems,
+                    'pagination' => [
+                        'current_page' => $paginated->currentPage(),
+                        'last_page' => $paginated->lastPage(),
+                        'per_page' => $paginated->perPage(),
+                        'total' => $paginated->total(),
+                        'from' => $paginated->firstItem(),
+                        'to' => $paginated->lastItem(),
+                    ],
+                ]);
             }
 
             $formatted = $query->get()->map(fn ($approval) => $this->formatApprovalItem($approval));
@@ -155,6 +179,24 @@ class DiscountApprovalController extends Controller
 
             if ($request->filled('requested_by')) {
                 $query->where('requested_by', $request->requested_by);
+            }
+
+            if ($request->filled('search')) {
+                $search = trim($request->search);
+                $query->where(function ($q) use ($search) {
+                    $q->where('reason', 'like', "%{$search}%")
+                      ->orWhereHas('deal', function ($dq) use ($search) {
+                          $dq->where('deal_number', 'like', "%{$search}%");
+                      })
+                      ->orWhereHas('lead', function ($lq) use ($search) {
+                          $lq->where('name', 'like', "%{$search}%")
+                             ->orWhere('phone', 'like', "%{$search}%")
+                             ->orWhere('model_variant', 'like', "%{$search}%");
+                      })
+                      ->orWhereHas('requestedByUser', function ($uq) use ($search) {
+                          $uq->where('name', 'like', "%{$search}%");
+                      });
+                });
             }
 
             $perPage = (int) $request->get('per_page', 0);
@@ -357,7 +399,7 @@ class DiscountApprovalController extends Controller
                 $approval->save();
 
                 if ($isApprove) {
-                    $this->applyApprovedDiscountToDealAndLead($approval, $lead, $userId, $actorName);
+                    $this->applyApprovedDiscountToDealAndLead($approval, $lead, $userId, $actorName, 'Super Admin');
                     $actionMessage = $approval->deal_id
                         ? 'Discount approved! Deal is now confirmed as Booking Done.'
                         : 'Discount request has been approved successfully.';
@@ -460,7 +502,7 @@ class DiscountApprovalController extends Controller
     /**
      * Finalize deal financials & lead status when discount is approved by Super Admin.
      */
-    private function applyApprovedDiscountToDealAndLead(DiscountApproval $approval, Lead $lead, ?int $userId, string $actorName): void
+    private function applyApprovedDiscountToDealAndLead(DiscountApproval $approval, Lead $lead, ?int $userId, string $actorName, string $actorRoleLabel = 'Super Admin'): void
     {
         $deal = $approval->deal_id ? Deal::find($approval->deal_id) : null;
 
@@ -494,6 +536,18 @@ class DiscountApprovalController extends Controller
                 'status_name' => 'Booking Done',
                 'discount_approval_status' => 'approved',
                 'approved_discount' => (float) $approval->discount_amount,
+            ]);
+
+            \App\Models\LeadFollowUp::create([
+                'lead_id' => $lead->id,
+                'user_id' => $userId ?? $lead->assigned_to ?? \App\Models\User::first()?->id ?? 1,
+                'user_name' => $actorName,
+                'follow_up_date' => now()->format('Y-m-d'),
+                'follow_up_time' => now()->format('H:i:s'),
+                'type' => 'Deal Converted',
+                'notes' => "Discount approved by {$actorRoleLabel} ({$actorName}). Deal #{$deal->deal_number} confirmed as Booking Done.",
+                'next_follow_up_date' => null,
+                'status' => 'Booking Done',
             ]);
             return;
         }
@@ -540,6 +594,18 @@ class DiscountApprovalController extends Controller
                 'status_name' => 'Booking Done',
                 'discount_approval_status' => 'rejected',
                 'approved_discount' => 0.00,
+            ]);
+
+            \App\Models\LeadFollowUp::create([
+                'lead_id' => $lead->id,
+                'user_id' => $userId ?? $lead->assigned_to ?? \App\Models\User::first()?->id ?? 1,
+                'user_name' => $actorName,
+                'follow_up_date' => now()->format('Y-m-d'),
+                'follow_up_time' => now()->format('H:i:s'),
+                'type' => 'Deal Converted',
+                'notes' => "Discount rejected by {$actorRoleLabel} ({$actorName}). Deal #{$deal->deal_number} confirmed as Booking Done without discount.",
+                'next_follow_up_date' => null,
+                'status' => 'Booking Done',
             ]);
             return;
         }
