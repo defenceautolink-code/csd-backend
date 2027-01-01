@@ -479,6 +479,7 @@ class DashboardController extends Controller
                     'phone' => $phone,
                     'notes' => $fu->notes,
                     'status' => $fu->status,
+                    'lead_status' => $lead?->status_name,
                 ];
             });
 

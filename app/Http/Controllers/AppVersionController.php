@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AppMaintenanceSetting;
 use App\Models\AppVersion;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -102,6 +103,7 @@ class AppVersionController extends Controller
             return response()->json([
                 'status' => true,
                 'message' => 'App versions fetched successfully',
+                'maintenance' => AppMaintenanceSetting::currentStatus(),
                 'current' => $latest ? $this->formatAdminItem($latest) : array_merge($this->formatPublicPayload(null), ['id' => null]),
                 'data' => collect($paginated->items())->map(fn ($v) => $this->formatAdminItem($v))->values(),
                 'pagination' => [
@@ -310,6 +312,89 @@ class AppVersionController extends Controller
             return response()->json([
                 'status' => false,
                 'message' => $e->getMessage() ?: 'Failed to delete app version.',
+            ], 500);
+        }
+    }
+
+    /**
+     * GET /api/app-maintenance & GET /api/admin/app-version/maintenance
+     * Returns boolean maintenance status (true when ON, false when OFF).
+     */
+    public function getMaintenance()
+    {
+        try {
+            $enabled = AppMaintenanceSetting::currentStatus();
+
+            return response()->json([
+                'status' => true,
+                'maintenance' => $enabled,
+                'data' => [
+                    'maintenance' => $enabled,
+                ],
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('AppVersionController@getMaintenance error: ' . $e->getMessage());
+            return response()->json([
+                'status' => true,
+                'maintenance' => false,
+                'data' => [
+                    'maintenance' => false,
+                ],
+            ]);
+        }
+    }
+
+    /**
+     * POST /api/admin/app-version/maintenance
+     * Updates maintenance switch status (true = ON, false = OFF).
+     */
+    public function updateMaintenance(Request $request)
+    {
+        try {
+            [$user, $forbidden] = $this->ensureSuperAdmin($request);
+            if ($forbidden) return $forbidden;
+
+            $validated = $request->validate([
+                'maintenance' => 'required_without:is_maintenance|boolean',
+                'is_maintenance' => 'required_without:maintenance|boolean',
+            ]);
+
+            $enabled = array_key_exists('maintenance', $validated)
+                ? (bool) $validated['maintenance']
+                : (bool) $validated['is_maintenance'];
+
+            $setting = AppMaintenanceSetting::query()->latest('id')->first();
+            if ($setting) {
+                $setting->update([
+                    'is_maintenance' => $enabled,
+                    'updated_by' => $user?->id,
+                ]);
+            } else {
+                $setting = AppMaintenanceSetting::create([
+                    'is_maintenance' => $enabled,
+                    'updated_by' => $user?->id,
+                ]);
+            }
+
+            return response()->json([
+                'status' => true,
+                'message' => $enabled ? 'Maintenance mode turned ON.' : 'Maintenance mode turned OFF.',
+                'maintenance' => (bool) $setting->is_maintenance,
+                'data' => [
+                    'maintenance' => (bool) $setting->is_maintenance,
+                ],
+            ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => false,
+                'message' => collect($e->errors())->flatten()->first() ?: 'Validation failed.',
+                'errors' => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            Log::error('AppVersionController@updateMaintenance error: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'message' => $e->getMessage() ?: 'Failed to update maintenance status.',
             ], 500);
         }
     }

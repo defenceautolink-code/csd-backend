@@ -47,8 +47,9 @@ Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword']);
 Route::post('/auth/verify-otp', [AuthController::class, 'verifyOtp']);
 Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
 
-// Public Mobile App Force Update Version Check (No Auth)
+// Public Mobile App Force Update Version & Maintenance Check (No Auth)
 Route::get('/app-version', [AppVersionController::class, 'publicLatest']);
+Route::get('/app-maintenance', [AppVersionController::class, 'getMaintenance']);
 
 // Expense attachment preview/download (opens directly in browser tab)
 Route::get('/expenses/{id}/attachment', [ExpenseController::class, 'attachment']);
@@ -327,6 +328,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // Mobile App Force Update Version Management (Super Admin only)
     Route::prefix('admin/app-version')->group(function () {
         Route::get('/', [AppVersionController::class, 'index']);
+        Route::get('/maintenance', [AppVersionController::class, 'getMaintenance']);
+        Route::post('/maintenance', [AppVersionController::class, 'updateMaintenance']);
         Route::post('/', [AppVersionController::class, 'store']);
         Route::put('/', [AppVersionController::class, 'update']);
         Route::put('/{id}', [AppVersionController::class, 'update']);
